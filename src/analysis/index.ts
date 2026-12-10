@@ -40,6 +40,7 @@ const VALID_KINDS = new Set<SegmentKind>([
 const MIN_PLAYBACK_RATE = 0.25
 const MAX_PLAYBACK_RATE = 6
 const FRAME_WAIT_MS = 120
+const PLAYBACK_STALL_MS = 1_000
 const METADATA_TIMEOUT_MS = 12_000
 const SEEK_TIMEOUT_MS = 5_000
 const TIME_EPSILON = 1e-3
@@ -72,37 +73,39 @@ function computeSampleTimes(duration: number, from = 0): number[] {
   }
   if (times.length === 0) {
     if (from === 0) times.push(0)
+    else if (maxEnd - (from - step) > 0.06) times.push(Math.round(maxEnd * 1000) / 1000)
   } else if (maxEnd - times[times.length - 1] > 0.06) {
     times.push(Math.round(maxEnd * 1000) / 1000)
   }
   return times
 }
 
-function waitForNextFrame(video: HTMLVideoElement, signal: AbortSignal): Promise<void> {
+function waitForNextFrame(video: HTMLVideoElement, signal: AbortSignal): Promise<number | null> {
   return new Promise((resolve, reject) => {
     if (signal.aborted) {
       reject(toAbortError(signal))
       return
     }
     let handle: number | null = null
-    const finish = () => {
+    const cleanup = () => {
       globalThis.clearTimeout(timer)
       signal.removeEventListener('abort', onAbort)
       if (handle !== null) video.cancelVideoFrameCallback?.(handle)
-      resolve()
     }
     const onAbort = () => {
-      finish()
+      cleanup()
       reject(toAbortError(signal))
     }
-    const timer = globalThis.setTimeout(finish, FRAME_WAIT_MS)
+    const timer = globalThis.setTimeout(() => {
+      cleanup()
+      resolve(null)
+    }, FRAME_WAIT_MS)
     signal.addEventListener('abort', onAbort, { once: true })
-    if (typeof video.requestVideoFrameCallback === 'function') {
-      handle = video.requestVideoFrameCallback(() => {
-        handle = null
-        finish()
-      })
-    }
+    handle = video.requestVideoFrameCallback((_now, metadata) => {
+      handle = null
+      cleanup()
+      resolve(metadata.mediaTime)
+    })
   })
 }
 
@@ -153,7 +156,7 @@ async function sampleByPlayback(
   signal: AbortSignal,
   onProgress: (fraction: number) => void,
 ): Promise<number> {
-  if (typeof video.play !== 'function' || typeof document.body?.appendChild !== 'function') return 0
+  if (typeof video.requestVideoFrameCallback !== 'function' || !document.body) return 0
   const step = sampleStepFor(duration)
   // Browsers only present frames for attached media, so keep the element in the page but unseen.
   video.style.cssText =
@@ -164,12 +167,14 @@ async function sampleByPlayback(
   let inferenceMs = 40
   if (isDecodedFrameReady(video)) {
     // The first inference compiles GPU shaders or warms up WASM, so run it before the clock starts.
-    frames.push(await detector.detect(video, video.currentTime))
-    throwIfAborted(signal)
     lastSample = video.currentTime
+    frames.push(await detector.detect(video, lastSample))
+    throwIfAborted(signal)
   }
   video.playbackRate = 1
-  if (!(await tryPlay(video))) return frames.length ? Math.max(0, lastSample) : 0
+  if (!(await tryPlay(video))) return Math.max(0, lastSample)
+  let lastPresented = lastSample
+  let lastFrameAt = performance.now()
   while (!video.ended) {
     throwIfAborted(signal)
     if (document.hidden) {
@@ -177,29 +182,37 @@ async function sampleByPlayback(
       video.pause()
       await waitUntilVisible(signal)
       if (!(await tryPlay(video))) break
+      lastFrameAt = performance.now()
     } else if (video.paused && !(await tryPlay(video))) {
       break
     }
 
-    const time = video.currentTime
-    if (Number.isFinite(time) && time - lastSample >= step * 0.9 && isDecodedFrameReady(video)) {
-      const started = performance.now()
-      const frame = await detector.detect(video, Math.min(duration, time))
-      throwIfAborted(signal)
-      inferenceMs = 0.8 * inferenceMs + 0.2 * Math.max(1, performance.now() - started)
-      frames.push(frame)
-      lastSample = time
-      const rate = (step * 1000 * 0.7) / inferenceMs
-      video.playbackRate = Math.min(MAX_PLAYBACK_RATE, Math.max(MIN_PLAYBACK_RATE, rate))
-      onProgress(Math.min(0.99, time / duration))
+    const time = await waitForNextFrame(video, signal)
+    throwIfAborted(signal)
+    if (time === null || !Number.isFinite(time) || time <= lastPresented) {
+      if (performance.now() - lastFrameAt >= PLAYBACK_STALL_MS || video.error) break
+      continue
     }
-    // Inference often outlasts a frame interval, so only wait when the next sample is not already due.
-    if (video.currentTime - lastSample < step * 0.9 || !isDecodedFrameReady(video)) {
-      await waitForNextFrame(video, signal)
-    }
+    lastPresented = time
+    lastFrameAt = performance.now()
+    // If decoding or inference couldn't keep up, seek from the last good
+    // sample instead of skipping over motion we haven't analyzed.
+    if (Number.isFinite(lastSample) && time - lastSample > step * 2.5) break
+    if (time - lastSample < step * 0.9 || !isDecodedFrameReady(video)) continue
+
+    const started = performance.now()
+    const frame = await detector.detect(video, Math.min(duration, time))
+    throwIfAborted(signal)
+    inferenceMs = 0.8 * inferenceMs + 0.2 * Math.max(1, performance.now() - started)
+    frames.push(frame)
+    lastSample = time
+    const rate = (step * 1000 * 0.55) / inferenceMs
+    video.playbackRate = Math.min(MAX_PLAYBACK_RATE, Math.max(MIN_PLAYBACK_RATE, rate))
+    lastFrameAt = performance.now()
+    onProgress(Math.min(0.99, time / duration))
   }
   video.pause()
-  return video.ended ? duration : Math.max(0, lastSample)
+  return Math.max(0, lastSample)
 }
 
 function loadVideoForSampling(url: string, signal: AbortSignal): Promise<HTMLVideoElement> {
@@ -440,7 +453,7 @@ export async function analyzeVideo(
     let decodedCount = frames.length
 
     const step = sampleStepFor(duration)
-    const sampleTimes = reached >= duration ? [] : computeSampleTimes(duration, frames.length ? reached + step : 0)
+    const sampleTimes = computeSampleTimes(duration, frames.length ? reached + step : 0)
     for (let i = 0; i < sampleTimes.length; i++) {
       throwIfAborted(signal)
 
@@ -457,12 +470,14 @@ export async function analyzeVideo(
         const frame = await createdDetector.detect(video, sampleTime)
         throwIfAborted(signal)
         frames.push(frame)
+      } else {
+        frames.push({ time: targetTime, landmarks: [], aspectRatio: 1 })
       }
 
       onProgress(Math.min(1, targetTime / duration))
     }
 
-    if (decodedCount === 0 || frames.length === 0) {
+    if (decodedCount === 0) {
       throw new Error('No video frames could be decoded for analysis.')
     }
 
@@ -539,6 +554,7 @@ export function validateProgram(program: Program): string | null {
         return `Choose a supported exercise for segment ${i + 1}.`
       }
       if (!Number.isInteger(seg.target) || seg.target < 1) {
+        if (seg.target === 0 && seg.exercise !== 'plank') return `Set a repetition target for segment ${i + 1}.`
         return seg.exercise === 'plank'
           ? `Segment ${i + 1} hold target must be at least 1 second.`
           : `Segment ${i + 1} repetition target must be a whole number of at least 1.`

@@ -34,7 +34,7 @@ The expansion adds locally saved tempo preferences, Personalized and Technique m
 
 The browser tests exercise two separate contexts through the real WebSocket relay with the bundled squat clip as the phone camera. Speech recognition and Bluetooth use API doubles. The YouTube check verifies link validation, the standard privacy-enhanced iframe configuration, and the locally saved manual report. Camera-angle and margin estimates indicate what the camera sees. The participant checks the exercise area.
 
-The production build, 345 Vitest checks, and 13 Playwright tests passed. A trusted loopback test also loaded the built app over HTTPS and obtained a pairing code over WSS. Mingle's browser verified local import, calibration, 0.80× Technique Mode, 0.65× demonstration replay, saved progress and the YouTube interface.
+The production build, 361 Vitest checks, and 17 Playwright tests passed. A trusted loopback test also loaded the built app over HTTPS and obtained a pairing code over WSS. Mingle's browser verified local import, calibration, 0.80× Technique Mode, 0.65× demonstration replay, saved progress and the YouTube interface.
 
 ### Recorded-camera throughput
 

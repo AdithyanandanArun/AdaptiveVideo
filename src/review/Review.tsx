@@ -71,7 +71,9 @@ export default function Review({ program, onChange, videoUrl, onBack, onSave, on
     const right = { ...selected, id: crypto.randomUUID(), start: middle }
     for (const part of [left, right]) {
       part.reps = part.reps.filter(rep => rep.start >= part.start && rep.end <= part.end)
-      if (part.kind === 'exercise' && part.exercise !== 'plank') part.target = Math.max(1, part.reps.length || Math.round(part.target / 2))
+      if (part.kind === 'exercise' && part.exercise !== 'plank' && part.target > 0) {
+        part.target = Math.max(1, part.reps.length || Math.round(part.target / 2))
+      }
     }
     onChange({ ...program, segments: program.segments.flatMap(item => item.id === selected.id ? [left, right] : [item]) })
     select(right)
@@ -91,7 +93,7 @@ export default function Review({ program, onChange, videoUrl, onBack, onSave, on
     onChange({
       ...program,
       segments: program.segments.map(segment => {
-        if (segment.kind !== 'exercise') return segment
+        if (segment.kind !== 'exercise' || segment.target === 0) return segment
         const baseline = segment.reps.length || (segment.exercise === 'plank' ? Math.round(segment.end - segment.start) : 8)
         return { ...segment, target: Math.max(1, Math.round(baseline * factor)) }
       }),
@@ -140,7 +142,10 @@ export default function Review({ program, onChange, videoUrl, onBack, onSave, on
               <button type="button" onClick={() => select(segment)} aria-pressed={segment.id === selected?.id}>
                 <i className={`segment-mark segment-${segment.kind}`} aria-hidden="true" />
                 <span><strong>{label(segment)}</strong><small>{formatTime(segment.start)} – {formatTime(segment.end)}</small></span>
-                {segment.confidence > 0 && <small title="Estimated detection confidence">{Math.round(segment.confidence * 100)}% match</small>}
+                {segment.kind === 'exercise' && segment.target === 0
+                  ? <small>Set rep target</small>
+                  : segment.kind !== 'unknown' && segment.confidence > 0 &&
+                    <small title="Estimated detection confidence">{Math.round(segment.confidence * 100)}% match</small>}
               </button>
             </li>
           ))}
@@ -164,6 +169,8 @@ export default function Review({ program, onChange, videoUrl, onBack, onSave, on
             {(selected.kind === 'rest' || selected.kind === 'exercise') && <label>{targetLabel}<input type="number" min="1" step="1" value={selected.target}
               onChange={event => changeSegment(selected, { target: Number(event.target.value) })} /></label>}
           </div>
+          {selected.kind === 'exercise' && selected.target === 0 &&
+            <p className="review-empty">The exercise was detected, but no complete reps were counted. Enter a target or change the segment type.</p>}
           {selected.kind === 'unknown' && <p className="review-empty">Label this span to count reps, or remove it to leave it out.</p>}
           <div className="review-edit-actions">
             <button className="button button-quiet" onClick={split} disabled={selected.end - selected.start < 0.4}><Scissors size={15} aria-hidden="true" /> Split</button>

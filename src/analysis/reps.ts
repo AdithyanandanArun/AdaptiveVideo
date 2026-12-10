@@ -1,10 +1,11 @@
-import { createMovementTracker } from '../motion'
+import { createMovementTracker, motionThresholds } from '../motion'
 import type { Exercise, PoseFrame, Repetition } from '../types'
 import type { FrameFeatures } from './features'
 
 interface SignalSample {
   time: number
   value: number
+  neutral?: boolean
 }
 
 function selectExerciseSignal(
@@ -25,7 +26,7 @@ function selectExerciseSignal(
       const kneeAngles = usable.map(f =>
         f.avgKneeAngle !== null ? 180 - f.avgKneeAngle : null,
       )
-      if (rangeOf(kneeAngles) >= 16) {
+      if (rangeOf(kneeAngles) >= 20) {
         return {
           samples: usable
             .filter(f => f.avgKneeAngle !== null)
@@ -33,25 +34,34 @@ function selectExerciseSignal(
           minExcursion: 20,
         }
       }
-      const hipYs = usable.map(f => f.hipY)
-      if (rangeOf(hipYs) >= 0.04) {
+      if (rangeOf(usable.map(f => f.hipDepth)) >= 0.2) {
         return {
           samples: usable
-            .filter(f => f.hipY !== null)
-            .map(f => ({ time: f.time, value: f.hipY! })),
-          minExcursion: 0.05,
+            .filter(f => f.hipDepth !== null)
+            .map(f => ({ time: f.time, value: f.hipDepth! })),
+          minExcursion: 0.2,
         }
       }
       const kneeRels = usable.map(f => f.kneeYRelativeToHip)
       return {
         samples: usable
           .filter(f => f.kneeYRelativeToHip !== null)
-          .map(f => ({ time: f.time, value: f.kneeYRelativeToHip! })),
+          .map(f => ({ time: f.time, value: -f.kneeYRelativeToHip! })),
         minExcursion: 0.14,
       }
     }
 
     case 'pushup': {
+      // With planted hands, shoulder travel relative to the wrists is stable
+      // even when the far elbow is occluded or badly foreshortened.
+      if (rangeOf(usable.map(f => f.shoulderDepth)) >= 0.07) {
+        return {
+          samples: usable
+            .filter(f => f.shoulderDepth !== null)
+            .map(f => ({ time: f.time, value: f.shoulderDepth! })),
+          minExcursion: 0.06,
+        }
+      }
       const elbowAngles = usable.map(f =>
         f.avgElbowAngle !== null ? 180 - f.avgElbowAngle : null,
       )
@@ -81,34 +91,25 @@ function selectExerciseSignal(
     }
 
     case 'jumping-jack': {
-      const hasBoth = usable.some(
-        f => f.ankleSpread !== null && f.wristElevation !== null,
-      )
-      if (hasBoth) {
-        return {
-          samples: usable
-            .filter(f => f.ankleSpread !== null && f.wristElevation !== null)
-            .map(f => ({
-              time: f.time,
-              value: 0.5 * f.ankleSpread! + 0.5 * f.wristElevation!,
-            })),
-          minExcursion: 0.22,
-        }
-      }
-      const hasAnkle = usable.some(f => f.ankleSpread !== null)
-      if (hasAnkle) {
-        return {
-          samples: usable
-            .filter(f => f.ankleSpread !== null)
-            .map(f => ({ time: f.time, value: f.ankleSpread! })),
-          minExcursion: 0.20,
-        }
-      }
+      const paired = usable.filter(f => f.ankleSpread !== null && f.jackArmElevation !== null)
+      const arms = paired.map(f => f.jackArmElevation!)
+      const legs = paired.map(f => f.ankleSpread!)
+      const armRange = rangeOf(arms)
+      const legRange = rangeOf(legs)
+      if (armRange < 0.3 || legRange < 0.2 || Math.max(...arms) < 0.05) return { samples: [], minExcursion: Infinity }
+      const minArms = Math.min(...arms)
+      const minLegs = Math.min(...legs)
       return {
-        samples: usable
-          .filter(f => f.wristElevation !== null)
-          .map(f => ({ time: f.time, value: f.wristElevation! })),
-        minExcursion: 0.22,
+        samples: paired.map((f, i) => {
+          const armDepth = (arms[i] - minArms) / armRange
+          const legDepth = (legs[i] - minLegs) / legRange
+          return {
+            time: f.time,
+            value: Math.min(armDepth, legDepth),
+            neutral: armDepth <= 0.35 && legDepth <= 0.35,
+          }
+        }),
+        minExcursion: 0.5,
       }
     }
 
@@ -116,7 +117,7 @@ function selectExerciseSignal(
       const kneeAngles = usable.map(f =>
         f.minKneeAngle !== null ? 180 - f.minKneeAngle : null,
       )
-      if (rangeOf(kneeAngles) >= 16) {
+      if (rangeOf(kneeAngles) >= 18) {
         return {
           samples: usable
             .filter(f => f.minKneeAngle !== null)
@@ -135,9 +136,9 @@ function selectExerciseSignal(
       }
       return {
         samples: usable
-          .filter(f => f.hipY !== null)
-          .map(f => ({ time: f.time, value: f.hipY! })),
-        minExcursion: 0.05,
+          .filter(f => f.hipDepth !== null)
+          .map(f => ({ time: f.time, value: f.hipDepth! })),
+        minExcursion: 0.2,
       }
     }
 
@@ -149,13 +150,13 @@ function selectExerciseSignal(
 function smoothSignal(samples: SignalSample[]): SignalSample[] {
   if (samples.length < 5) return samples
   return samples.map((s, i) => {
-    if (i === 0 || i === samples.length - 1) return s
+    const prev = samples[i - 1]
+    const next = samples[i + 1]
+    if (!prev || !next || next.time - s.time > motionThresholds.graceSeconds ||
+        s.time - prev.time > motionThresholds.graceSeconds) return s
     return {
-      time: s.time,
-      value:
-        0.2 * samples[i - 1].value +
-        0.6 * s.value +
-        0.2 * samples[i + 1].value,
+      ...s,
+      value: 0.2 * prev.value + 0.6 * s.value + 0.2 * next.value,
     }
   })
 }
@@ -206,7 +207,9 @@ export function segmentRepetitions(
 ): Repetition[] {
   if (exercise === 'plank' || frames.length < 3) return []
 
-  const motionReps = collectMotionTrackerReps(frames, exercise, segStart, segEnd)
+  // The live jack tracker can arm with one visible arm. Imported videos use
+  // the paired signal so a single moving limb cannot create a jack rep.
+  const motionReps = exercise === 'jumping-jack' ? [] : collectMotionTrackerReps(frames, exercise, segStart, segEnd)
   const { samples: rawSamples, minExcursion } = selectExerciseSignal(
     features,
     exercise,
@@ -229,21 +232,31 @@ export function segmentRepetitions(
   const norm = values.map(v => (v - minVal) / excursion)
   const enterThreshold = 0.30
   const exitThreshold = 0.28
+  const initialNeutralThreshold = exercise === 'pushup' ? 0.10 : 0.18
   const peakThreshold = 0.55
 
   const reps: Repetition[] = []
   let inRep = false
+  let neutralIdx = -1
   let repStartIdx = 0
   let peakIdx = 0
   let peakVal = 0
 
   for (let i = 0; i < norm.length; i++) {
     const v = norm[i]
+    if (i > 0 && samples[i].time - samples[i - 1].time > motionThresholds.graceSeconds) {
+      inRep = false
+      neutralIdx = -1
+    }
+    const neutral = v <= exitThreshold && samples[i].neutral !== false
     if (!inRep) {
-      if (v >= enterThreshold) {
+      // Require a clear neutral pose at startup or after a tracking gap.
+      // Finishing a rep arms the next one at the ordinary exit threshold.
+      if (neutral && (neutralIdx >= 0 || v <= initialNeutralThreshold)) neutralIdx = i
+      if (neutralIdx >= 0 && v >= enterThreshold) {
         // Walk backward to nearest local minimum before crossing threshold
         let sIdx = i
-        while (sIdx > 0 && norm[sIdx - 1] <= norm[sIdx]) {
+        while (sIdx > neutralIdx && norm[sIdx - 1] <= norm[sIdx]) {
           sIdx--
         }
         inRep = true
@@ -257,11 +270,10 @@ export function segmentRepetitions(
         peakIdx = i
       }
       const isLastSample = i === norm.length - 1
-      const exited = v <= exitThreshold
       const nearEndCompletion =
-        isLastSample && v <= 0.40 && peakVal - v >= 0.35
+        isLastSample && v <= 0.40 && peakVal - v >= 0.35 && samples[i].neutral !== false
 
-      if (exited || nearEndCompletion) {
+      if (neutral || nearEndCompletion) {
         const startT = Math.max(segStart, samples[repStartIdx].time)
         const endT = Math.min(segEnd, samples[i].time)
         const rawBottomT = samples[peakIdx].time
@@ -269,14 +281,10 @@ export function segmentRepetitions(
           rawBottomT > startT && rawBottomT < endT
             ? rawBottomT
             : (startT + endT) / 2
-        // A clip can begin mid-rep. Only credit the boundary case after observing a neutral pose.
-        const hasObservedStart = startT > 1e-6 ||
-          motionReps.some(rep => rep.start <= 0.75 && rep.start < bottomT && rep.end > bottomT)
-
         if (
-          hasObservedStart &&
           peakVal >= peakThreshold &&
           endT - startT >= 0.38 &&
+          endT - startT <= motionThresholds.maxRepSeconds &&
           startT < bottomT &&
           bottomT < endT
         ) {
@@ -287,7 +295,7 @@ export function segmentRepetitions(
           })
         }
         inRep = false
-        peakVal = 0
+        neutralIdx = i
       }
     }
   }

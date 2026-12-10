@@ -1,5 +1,5 @@
 import type { Exercise, PoseFrame, Program, Repetition, Segment, SegmentKind } from '../types'
-import { classifyFrames, type FrameClassification } from './classifier'
+import { classifyTimelineFeatures, type FrameClassification } from './classifier'
 import {
   extractTimelineFeatures,
   smoothTimelineFeatures,
@@ -44,8 +44,7 @@ function buildInitialRuns(
     const first = slice[0]
     const avgConf =
       slice.reduce((acc, item) => acc + item.confidence, 0) / slice.length
-    const avgUsable =
-      slice.reduce((acc, item) => acc + item.usableRatio, 0) / slice.length
+    const avgUsable = slice.filter(item => item.usable).length / slice.length
     const start =
       runs.length === 0 ? 0 : runs[runs.length - 1].end
 
@@ -257,12 +256,13 @@ function joinSets(candidates: Candidate[]): Candidate[] {
     if (cand.kind === 'exercise' && cand.exercise) {
       let j = out.length - 1
       let gap = 0
-      while (j >= 0 && out[j].kind !== 'exercise' && out[j].kind !== 'demonstration') {
+      while (j >= 0 && (out[j].kind === 'rest' || out[j].kind === 'transition')) {
         gap += out[j].end - out[j].start
         j--
       }
       const set = out[j]
-      if (set && j < out.length - 1 && set.kind === 'exercise' && set.exercise === cand.exercise && gap <= MAX_INTRASET_GAP_SEC) {
+      const maxGap = cand.exercise === 'plank' ? 0.65 : MAX_INTRASET_GAP_SEC
+      if (set && j < out.length - 1 && set.kind === 'exercise' && set.exercise === cand.exercise && gap <= maxGap) {
         const activeA = set.end - set.start
         const activeB = cand.end - cand.start
         set.confidence = Math.round(((set.confidence * activeA + cand.confidence * activeB) / Math.max(0.01, activeA + activeB)) * 1000) / 1000
@@ -337,11 +337,11 @@ export function groupFramesToProgram(
     }
   }
 
-  const labels = classifyFrames(dedupedFrames)
   const features: FrameFeatures[] = smoothTimelineFeatures(
     extractTimelineFeatures(dedupedFrames),
     1,
   )
+  const labels = classifyTimelineFeatures(features)
 
   const initialRuns = buildInitialRuns(dedupedFrames, labels, duration)
   const runs = debounceRuns(initialRuns, labels)
@@ -385,24 +385,14 @@ export function groupFramesToProgram(
         run.end,
       )
 
-      if (reps.length === 0) {
-        if (dur < 2.0 && hasPrev && hasNext) {
-          return {
-            kind: 'transition',
-            start: run.start,
-            end: run.end,
-            reps: [],
-            target: 0,
-            confidence: Math.min(0.65, run.confidence),
-          }
-        }
+      if (reps.length === 0 && dur < 2.0 && hasPrev && hasNext) {
         return {
-          kind: 'unknown',
+          kind: 'transition',
           start: run.start,
           end: run.end,
           reps: [],
           target: 0,
-          confidence: Math.min(0.49, Math.round(run.confidence * 0.65 * 1000) / 1000),
+          confidence: Math.min(0.65, run.confidence),
         }
       }
 
@@ -495,12 +485,13 @@ export function groupFramesToProgram(
   // rep right next to a different exercise is a posture change, not a set.
   for (let i = 0; i < candidates.length; i++) {
     const cand = candidates[i]
-    if (cand.kind !== 'exercise' || cand.reps.length !== 1 || cand.end - cand.start >= 2.5) continue
+    if (cand.kind !== 'exercise' || (cand.exercise !== 'squat' && cand.exercise !== 'lunge') ||
+        cand.reps.length !== 1 || cand.end - cand.start >= 2.5) continue
     const nearOther = (from: number, dir: -1 | 1) => {
       let gap = 0
       for (let j = from; j >= 0 && j < candidates.length; j += dir) {
         const other = candidates[j]
-        if (other.kind === 'exercise') return other.exercise !== cand.exercise && gap <= 2
+        if (other.kind === 'exercise') return (other.exercise === 'pushup' || other.exercise === 'plank') && gap <= 2
         gap += other.end - other.start
         if (gap > 2) return false
       }

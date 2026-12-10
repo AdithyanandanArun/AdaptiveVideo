@@ -1,4 +1,4 @@
-import { hasUsablePose } from '../motion'
+import { motionThresholds } from '../motion'
 import type { Landmark, PoseFrame } from '../types'
 
 export const VISIBILITY_THRESHOLD = 0.45
@@ -42,6 +42,7 @@ export interface FrameFeatures {
   visibility: number
   bodyScale: number
   torsoAngle: number | null
+  proneAngle: number | null
   bodyAlignment: number | null
   leftKneeAngle: number | null
   rightKneeAngle: number | null
@@ -55,10 +56,13 @@ export interface FrameFeatures {
   avgElbowAngle: number | null
   elbowDepth: number | null
   hipY: number | null
+  hipDepth: number | null
   shoulderY: number | null
+  shoulderDepth: number | null
   kneeYRelativeToHip: number | null
   ankleSpread: number | null
   wristElevation: number | null
+  jackArmElevation: number | null
   wristSpread: number | null
   staggerRatio: number | null
   kneeYDiff: number | null
@@ -71,6 +75,8 @@ function isVisible(lm: Landmark | undefined): lm is Landmark {
     lm !== undefined &&
     Number.isFinite(lm.x) &&
     Number.isFinite(lm.y) &&
+    lm.x >= 0 && lm.x <= 1 &&
+    lm.y >= 0 && lm.y <= 1 &&
     Number.isFinite(lm.visibility) &&
     lm.visibility >= VISIBILITY_THRESHOLD
   )
@@ -89,28 +95,30 @@ function distance2D(a: Point2D, b: Point2D): number {
   return Math.hypot(a.x - b.x, a.y - b.y)
 }
 
-function angleDeg2D(a: Point2D, b: Point2D, c: Point2D): number {
+function angleDeg2D(a: Point2D, b: Point2D, c: Point2D): number | null {
   const bax = a.x - b.x
   const bay = a.y - b.y
   const bcx = c.x - b.x
   const bcy = c.y - b.y
   const magBA = Math.hypot(bax, bay)
   const magBC = Math.hypot(bcx, bcy)
-  if (magBA < 1e-6 || magBC < 1e-6) return 180
+  if (magBA < 1e-6 || magBC < 1e-6) return null
   const cos = Math.max(-1, Math.min(1, (bax * bcx + bay * bcy) / (magBA * magBC)))
   return (Math.acos(cos) * 180) / Math.PI
 }
 
-function angleDeg3D(a: Landmark, b: Landmark, c: Landmark, aspect: number): number {
+function angleDeg3D(a: Landmark, b: Landmark, c: Landmark, aspect: number): number | null {
   const bax = (a.x - b.x) * aspect
   const bay = a.y - b.y
-  const baz = (Number.isFinite(a.z) ? a.z : 0) - (Number.isFinite(b.z) ? b.z : 0)
+  // MediaPipe z is expressed on roughly the same scale as normalized x.
+  const hasDepth = [a.z, b.z, c.z].every(Number.isFinite)
+  const baz = hasDepth ? (a.z - b.z) * aspect : 0
   const bcx = (c.x - b.x) * aspect
   const bcy = c.y - b.y
-  const bcz = (Number.isFinite(c.z) ? c.z : 0) - (Number.isFinite(b.z) ? b.z : 0)
+  const bcz = hasDepth ? (c.z - b.z) * aspect : 0
   const magBA = Math.hypot(bax, bay, baz)
   const magBC = Math.hypot(bcx, bcy, bcz)
-  if (magBA < 1e-6 || magBC < 1e-6) return 180
+  if (magBA < 1e-6 || magBC < 1e-6) return null
   const cos = Math.max(-1, Math.min(1, (bax * bcx + bay * bcy + baz * bcz) / (magBA * magBC)))
   return (Math.acos(cos) * 180) / Math.PI
 }
@@ -132,10 +140,8 @@ export function isFrameUsable(frame: PoseFrame): boolean {
   if (!frame || !Array.isArray(frame.landmarks) || frame.landmarks.length < 11) {
     return false
   }
-  const faceUsable = hasUsablePose(frame)
   const visibleCore = CORE_INDICES.filter(i => isVisible(frame.landmarks[i])).length
   if (visibleCore >= 4) return true
-  if (faceUsable && visibleCore >= 3) return true
   // Support minimal 3-joint kinematic chains (e.g. shoulder-hip-ankle)
   const hasChain =
     (isVisible(frame.landmarks[L_SHOULDER]) || isVisible(frame.landmarks[R_SHOULDER])) &&
@@ -166,6 +172,7 @@ export function extractFrameFeatures(frame: PoseFrame): FrameFeatures {
       visibility,
       bodyScale: 0.25,
       torsoAngle: null,
+      proneAngle: null,
       bodyAlignment: null,
       leftKneeAngle: null,
       rightKneeAngle: null,
@@ -179,10 +186,13 @@ export function extractFrameFeatures(frame: PoseFrame): FrameFeatures {
       avgElbowAngle: null,
       elbowDepth: null,
       hipY: null,
+      hipDepth: null,
       shoulderY: null,
+      shoulderDepth: null,
       kneeYRelativeToHip: null,
       ankleSpread: null,
       wristElevation: null,
+      jackArmElevation: null,
       wristSpread: null,
       staggerRatio: null,
       kneeYDiff: null,
@@ -212,15 +222,19 @@ export function extractFrameFeatures(frame: PoseFrame): FrameFeatures {
 
   const shMid = midpoint2D(lSh, rSh)
   const hipMid = midpoint2D(lHip, rHip)
+  // Use the same side(s) for both ends of the torso so occlusion cannot tilt the
+  // estimated torso just by hiding a shoulder or hip.
+  const torsoShoulder = midpoint2D(lHip ? lSh : null, rHip ? rSh : null)
+  const torsoHip = midpoint2D(lSh ? lHip : null, rSh ? rHip : null)
   const kneeMid = midpoint2D(lKnee, rKnee)
   const ankleMid = midpoint2D(lAnkle, rAnkle)
   const wrMid = midpoint2D(lWr, rWr)
 
   // Body scale estimation (prefer torso length, fallback to leg or upper-body span)
   let bodyScale = 0.25
-  if (shMid && hipMid) {
-    const torso = distance2D(shMid, hipMid)
-    if (torso > 0.08) bodyScale = torso
+  if (torsoShoulder && torsoHip) {
+    const torso = distance2D(torsoShoulder, torsoHip)
+    if (torso > 0.025) bodyScale = torso
   } else if (hipMid && ankleMid) {
     const leg = distance2D(hipMid, ankleMid)
     if (leg > 0.1) bodyScale = leg * 0.75
@@ -231,22 +245,35 @@ export function extractFrameFeatures(frame: PoseFrame): FrameFeatures {
     const armSpan = distance2D(shMid, wrMid)
     if (armSpan > 0.08) bodyScale = Math.max(0.15, armSpan)
   }
-  bodyScale = Math.max(0.12, bodyScale)
-
   const torsoAngle =
-    shMid && hipMid
-      ? (Math.atan2(Math.abs(shMid.y - hipMid.y), Math.abs(shMid.x - hipMid.x)) * 180) / Math.PI
+    torsoShoulder && torsoHip
+      ? (Math.atan2(Math.abs(torsoShoulder.y - torsoHip.y), Math.abs(torsoShoulder.x - torsoHip.x)) * 180) / Math.PI
       : null
+  const torsoDepths: number[] = []
+  for (const [shoulder, hip] of [[L_SHOULDER, L_HIP], [R_SHOULDER, R_HIP]]) {
+    if (pts[shoulder] && pts[hip] && Number.isFinite(lms[shoulder].z) && Number.isFinite(lms[hip].z)) {
+      torsoDepths.push((lms[shoulder].z - lms[hip].z) * aspect)
+    }
+  }
+  const torsoDepth = torsoDepths.length ? torsoDepths.reduce((sum, depth) => sum + depth, 0) / torsoDepths.length : 0
+  const proneAngle = torsoShoulder && torsoHip
+    ? Math.atan2(Math.abs(torsoShoulder.y - torsoHip.y), Math.hypot(torsoShoulder.x - torsoHip.x, torsoDepth)) * 180 / Math.PI
+    : null
 
   const bodyAlignment =
     shMid && hipMid && ankleMid && distance2D(shMid, ankleMid) > 0.1
       ? pointToLineDistance(hipMid, shMid, ankleMid) / distance2D(shMid, ankleMid)
       : null
 
-  const leftKneeAngle =
-    lHip && lKnee && lAnkle ? angleDeg2D(lHip, lKnee, lAnkle) : null
-  const rightKneeAngle =
-    rHip && rKnee && rAnkle ? angleDeg2D(rHip, rKnee, rAnkle) : null
+  // Depth supplies the bend that's foreshortened when the subject faces the camera.
+  const frontFacing = lSh && rSh && Math.abs(lSh.x - rSh.x) > 0.7 * bodyScale
+  const kneeAngle = (hip: number, knee: number, ankle: number) => {
+    const a = pts[hip], b = pts[knee], c = pts[ankle]
+    if (!a || !b || !c) return null
+    return frontFacing ? angleDeg3D(lms[hip], lms[knee], lms[ankle], aspect) : angleDeg2D(a, b, c)
+  }
+  const leftKneeAngle = kneeAngle(L_HIP, L_KNEE, L_ANKLE)
+  const rightKneeAngle = kneeAngle(R_HIP, R_KNEE, R_ANKLE)
 
   const kneeAngles = [leftKneeAngle, rightKneeAngle].filter((v): v is number => v !== null)
   const minKneeAngle = kneeAngles.length > 0 ? Math.min(...kneeAngles) : null
@@ -301,27 +328,45 @@ export function extractFrameFeatures(frame: PoseFrame): FrameFeatures {
 
   const hipY = hipMid ? hipMid.y : null
   const shoulderY = shMid ? shMid.y : null
-  const kneeYRelativeToHip =
-    kneeMid && hipMid ? (kneeMid.y - hipMid.y) / bodyScale : null
+  const shoulderDepths: number[] = []
+  if (lSh && lWr) shoulderDepths.push(lSh.y - lWr.y)
+  if (rSh && rWr) shoulderDepths.push(rSh.y - rWr.y)
+  const shoulderDepth = shoulderDepths.length
+    ? shoulderDepths.reduce((sum, depth) => sum + depth, 0) / shoulderDepths.length
+    : null
+  const hipDepths: number[] = []
+  const thighHeights: number[] = []
+  for (const [hip, knee, ankle] of [[lHip, lKnee, lAnkle], [rHip, rKnee, rAnkle]]) {
+    if (!hip || !knee || !ankle) continue
+    const shin = distance2D(knee, ankle)
+    if (shin < 0.025) continue
+    hipDepths.push((hip.y - ankle.y) / shin)
+    thighHeights.push((knee.y - hip.y) / shin)
+  }
+  const hipDepth = hipDepths.length ? hipDepths.reduce((sum, depth) => sum + depth, 0) / hipDepths.length : null
+  const kneeYRelativeToHip = thighHeights.length
+    ? thighHeights.reduce((sum, height) => sum + height, 0) / thighHeights.length
+    : null
 
   const ankleSpread =
     lAnkle && rAnkle ? Math.abs(lAnkle.x - rAnkle.x) / bodyScale : null
   const wristElevation =
     shMid && wrMid ? (shMid.y - wrMid.y) / bodyScale : null
+  const jackArmElevation =
+    lSh && rSh && lWr && rWr
+      ? Math.min(lSh.y - lWr.y, rSh.y - rWr.y) / bodyScale
+      : null
   const wristSpread =
     lWr && rWr ? Math.abs(lWr.x - rWr.x) / bodyScale : null
 
-  // Stride stagger beyond hip width & asymmetric knee offset (captures side-view and front-view lunges without penalizing wide-stance squats)
+  // Compare each leg with its own hip. Feet simply being wide is not a split stance.
   let staggerRatio: number | null = null
   if (lKnee && rKnee && lHip && rHip) {
-    const hipSepX = Math.abs(lHip.x - rHip.x) / bodyScale
-    const kneeSepX = Math.abs(lKnee.x - rKnee.x) / bodyScale
-    const ankleSepX = lAnkle && rAnkle ? Math.abs(lAnkle.x - rAnkle.x) / bodyScale : 0
-    const lHipToKneeX = Math.abs(lKnee.x - lHip.x) / bodyScale
-    const rHipToKneeX = Math.abs(rKnee.x - rHip.x) / bodyScale
-    const asymHipKneeX = Math.abs(lHipToKneeX - rHipToKneeX)
-    const strideBeyondHip = Math.max(0, Math.max(kneeSepX, ankleSepX) - hipSepX)
-    staggerRatio = Math.max(strideBeyondHip, asymHipKneeX)
+    const kneeOffset = Math.abs(Math.abs(lKnee.x - lHip.x) - Math.abs(rKnee.x - rHip.x))
+    const ankleOffset = lAnkle && rAnkle
+      ? Math.abs(Math.abs(lAnkle.x - lHip.x) - Math.abs(rAnkle.x - rHip.x))
+      : 0
+    staggerRatio = Math.max(kneeOffset, ankleOffset) / bodyScale
   }
 
   const kneeYDiff =
@@ -333,6 +378,7 @@ export function extractFrameFeatures(frame: PoseFrame): FrameFeatures {
     visibility,
     bodyScale,
     torsoAngle,
+    proneAngle,
     bodyAlignment,
     leftKneeAngle,
     rightKneeAngle,
@@ -346,10 +392,13 @@ export function extractFrameFeatures(frame: PoseFrame): FrameFeatures {
     avgElbowAngle,
     elbowDepth,
     hipY,
+    hipDepth,
     shoulderY,
+    shoulderDepth,
     kneeYRelativeToHip,
     ankleSpread,
     wristElevation,
+    jackArmElevation,
     wristSpread,
     staggerRatio,
     kneeYDiff,
@@ -366,31 +415,32 @@ export function extractTimelineFeatures(frames: PoseFrame[]): FrameFeatures[] {
     const curr = raw[i]
     if (!prev.usable || !curr.usable) continue
     const dt = curr.time - prev.time
-    if (dt <= 1e-4) continue
+    if (dt <= 1e-4 || dt > motionThresholds.graceSeconds) continue
 
     let sumDist = 0
     let count = 0
+    let totalX = 0
+    let totalY = 0
     for (const idx of CORE_INDICES) {
       const p0 = prev.points[idx]
       const p1 = curr.points[idx]
       if (p0 && p1) {
         sumDist += distance2D(p0, p1)
+        totalX += p1.x - p0.x
+        totalY += p1.y - p0.y
         count++
       }
     }
     if (count > 0) {
       const scale = (prev.bodyScale + curr.bodyScale) / 2
-      curr.motionEnergy = sumDist / count / scale / dt
+      // Discount displacement shared by all joints (camera movement) and a
+      // small amount of per-frame landmark jitter.
+      const relativeMotion = (sumDist - 0.65 * Math.hypot(totalX, totalY)) / count
+      curr.motionEnergy = Math.max(0, relativeMotion / scale - 0.035) / dt
     }
   }
 
   return raw
-}
-
-function averageNullable(values: Array<number | null>): number | null {
-  const valid = values.filter((v): v is number => v !== null && Number.isFinite(v))
-  if (valid.length === 0) return null
-  return valid.reduce((a, b) => a + b, 0) / valid.length
 }
 
 export function smoothTimelineFeatures(
@@ -405,31 +455,47 @@ export function smoothTimelineFeatures(
     const lo = Math.max(0, idx - radius)
     const hi = Math.min(features.length - 1, idx + radius)
     for (let j = lo; j <= hi; j++) {
-      if (features[j].usable) neighbors.push(features[j])
+      if (j !== idx && features[j].usable && Math.abs(features[j].time - f.time) <= motionThresholds.graceSeconds) {
+        neighbors.push(features[j])
+      }
     }
-    if (neighbors.length <= 1) return f
+    if (neighbors.length === 0) return f
+
+    const smooth = (key: keyof Omit<FrameFeatures, 'usable' | 'points'>) => {
+      const center = f[key]
+      if (center === null) return null
+      const values = neighbors.map(n => n[key]).filter((value): value is number => value !== null)
+      return values.length === 0 ? center : 0.6 * center + 0.4 * values.reduce((sum, value) => sum + value, 0) / values.length
+    }
 
     return {
       ...f,
-      torsoAngle: averageNullable(neighbors.map(n => n.torsoAngle)),
-      bodyAlignment: averageNullable(neighbors.map(n => n.bodyAlignment)),
-      minKneeAngle: averageNullable(neighbors.map(n => n.minKneeAngle)),
-      avgKneeAngle: averageNullable(neighbors.map(n => n.avgKneeAngle)),
-      kneeAsymmetry: averageNullable(neighbors.map(n => n.kneeAsymmetry)),
-      avgHipAngle: averageNullable(neighbors.map(n => n.avgHipAngle)),
-      minElbowAngle: averageNullable(neighbors.map(n => n.minElbowAngle)),
-      avgElbowAngle: averageNullable(neighbors.map(n => n.avgElbowAngle)),
-      elbowDepth: averageNullable(neighbors.map(n => n.elbowDepth)),
-      hipY: averageNullable(neighbors.map(n => n.hipY)),
-      shoulderY: averageNullable(neighbors.map(n => n.shoulderY)),
-      kneeYRelativeToHip: averageNullable(neighbors.map(n => n.kneeYRelativeToHip)),
-      ankleSpread: averageNullable(neighbors.map(n => n.ankleSpread)),
-      wristElevation: averageNullable(neighbors.map(n => n.wristElevation)),
-      wristSpread: averageNullable(neighbors.map(n => n.wristSpread)),
-      staggerRatio: averageNullable(neighbors.map(n => n.staggerRatio)),
-      kneeYDiff: averageNullable(neighbors.map(n => n.kneeYDiff)),
-      motionEnergy:
-        neighbors.reduce((acc, n) => acc + n.motionEnergy, 0) / neighbors.length,
+      torsoAngle: smooth('torsoAngle'),
+      proneAngle: smooth('proneAngle'),
+      bodyAlignment: smooth('bodyAlignment'),
+      leftKneeAngle: smooth('leftKneeAngle'),
+      rightKneeAngle: smooth('rightKneeAngle'),
+      minKneeAngle: smooth('minKneeAngle'),
+      avgKneeAngle: smooth('avgKneeAngle'),
+      kneeAsymmetry: smooth('kneeAsymmetry'),
+      avgHipAngle: smooth('avgHipAngle'),
+      leftElbowAngle: smooth('leftElbowAngle'),
+      rightElbowAngle: smooth('rightElbowAngle'),
+      minElbowAngle: smooth('minElbowAngle'),
+      avgElbowAngle: smooth('avgElbowAngle'),
+      elbowDepth: smooth('elbowDepth'),
+      hipY: smooth('hipY'),
+      hipDepth: smooth('hipDepth'),
+      shoulderY: smooth('shoulderY'),
+      shoulderDepth: smooth('shoulderDepth'),
+      kneeYRelativeToHip: smooth('kneeYRelativeToHip'),
+      ankleSpread: smooth('ankleSpread'),
+      wristElevation: smooth('wristElevation'),
+      jackArmElevation: smooth('jackArmElevation'),
+      wristSpread: smooth('wristSpread'),
+      staggerRatio: smooth('staggerRatio'),
+      kneeYDiff: smooth('kneeYDiff'),
+      motionEnergy: smooth('motionEnergy') ?? f.motionEnergy,
     }
   })
 }

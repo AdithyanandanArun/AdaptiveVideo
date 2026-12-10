@@ -57,6 +57,42 @@ function rangeOf(values: Array<number | null>): number | null {
   return Math.max(...valid) - Math.min(...valid)
 }
 
+function scoreJumpingJack(usable: FrameFeatures[], windowSize: number, torsoAngle: number | null): number {
+  const paired = usable.flatMap(frame =>
+    frame.jackArmElevation !== null && frame.ankleSpread !== null
+      ? [{ arms: frame.jackArmElevation, legs: frame.ankleSpread }]
+      : [],
+  )
+  if (paired.length < 3 || paired.length / windowSize < 0.5) return 0
+
+  const arms = paired.map(frame => frame.arms)
+  const legs = paired.map(frame => frame.legs)
+  const armMotion = ramp(rangeOf(arms), 0.22, 0.55)
+  const legMotion = ramp(rangeOf(legs), 0.14, 0.40)
+  const upright = ramp(torsoAngle, 45, 65)
+  const armsRaised = ramp(maxOf(arms), -0.10, 0.20)
+  const straightLegs = ramp(meanOf(usable.map(frame => frame.avgKneeAngle)), 115, 145)
+  const pose = Math.min(armMotion, legMotion, upright, armsRaised)
+  if (pose === 0) return 0
+
+  // Use paired samples: unrelated or opposite-phase movement can have large
+  // independent ranges without the arms and legs opening together.
+  const armMean = arms.reduce((sum, value) => sum + value, 0) / paired.length
+  const legMean = legs.reduce((sum, value) => sum + value, 0) / paired.length
+  let covariance = 0
+  let armVariance = 0
+  let legVariance = 0
+  for (const frame of paired) {
+    const arm = frame.arms - armMean
+    const leg = frame.legs - legMean
+    covariance += arm * leg
+    armVariance += arm * arm
+    legVariance += leg * leg
+  }
+  const coordination = ramp(covariance / Math.sqrt(armVariance * legVariance), 0.2, 0.7)
+  return pose * coordination * straightLegs
+}
+
 export function classifyFeatureWindow(
   windowFeatures: FrameFeatures[],
 ): WindowClassification {
@@ -99,144 +135,83 @@ export function classifyFeatureWindow(
     usable.reduce((acc, f) => acc + f.motionEnergy, 0) / usable.length
 
   const meanTorsoAngle = meanOf(usable.map(f => f.torsoAngle))
+  const meanProneAngle = meanOf(usable.map(f => f.proneAngle))
   const meanBodyAlignment = meanOf(usable.map(f => f.bodyAlignment))
 
   const minKneeAngle = minOf(usable.map(f => f.minKneeAngle))
-  const maxAvgKneeAngle = maxOf(usable.map(f => f.avgKneeAngle))
-  const kneeRange =
-    minKneeAngle !== null && maxAvgKneeAngle !== null
-      ? Math.max(0, maxAvgKneeAngle - minKneeAngle)
-      : rangeOf(usable.map(f => f.avgKneeAngle))
+  const kneeRange = maxOf([
+    rangeOf(usable.map(f => f.leftKneeAngle)),
+    rangeOf(usable.map(f => f.rightKneeAngle)),
+  ])
 
-  const meanKneeAsymmetry = meanOf(usable.map(f => f.kneeAsymmetry))
+  const kneeAsymmetry = usable.map(f => f.kneeAsymmetry)
+  const peakKneeAsymmetry = maxOf(kneeAsymmetry)
   const hipYRange = rangeOf(usable.map(f => f.hipY))
+  const hipDepthRange = rangeOf(usable.map(f => f.hipDepth))
   const kneeRelRange = rangeOf(usable.map(f => f.kneeYRelativeToHip))
   const shoulderYRange = rangeOf(usable.map(f => f.shoulderY))
 
   const minElbowAngle = minOf(usable.map(f => f.minElbowAngle))
-  const maxAvgElbowAngle = maxOf(usable.map(f => f.avgElbowAngle))
-  const elbowRange =
-    minElbowAngle !== null && maxAvgElbowAngle !== null
-      ? Math.max(0, maxAvgElbowAngle - minElbowAngle)
-      : rangeOf(usable.map(f => f.avgElbowAngle))
+  const elbowRange = maxOf([
+    rangeOf(usable.map(f => f.leftElbowAngle)),
+    rangeOf(usable.map(f => f.rightElbowAngle)),
+  ])
   const elbowDepthRange = rangeOf(usable.map(f => f.elbowDepth))
 
-  const maxAnkleSpread = maxOf(usable.map(f => f.ankleSpread))
   const ankleSpreadRange = rangeOf(usable.map(f => f.ankleSpread))
 
   const maxWristElevation = maxOf(usable.map(f => f.wristElevation))
   const wristElevationRange = rangeOf(usable.map(f => f.wristElevation))
 
   const maxStagger = maxOf(usable.map(f => f.staggerRatio))
-  const staggerRange = rangeOf(usable.map(f => f.staggerRatio))
   const maxKneeYDiff = maxOf(usable.map(f => f.kneeYDiff))
+
+  const jumpingJackScore = scoreJumpingJack(usable, windowFeatures.length, meanTorsoAngle)
+  const jackConflict = 1 - 0.75 * jumpingJackScore
 
   // 1. Squat score: upright torso + symmetric lower-body flexion/vertical drop
   const uprightSquat =
     meanTorsoAngle !== null ? ramp(meanTorsoAngle, 22, 44) : 0.85
-  const squatDepthSignal = Math.max(
-    ramp(kneeRange, 16, 52),
-    minKneeAngle !== null ? ramp(155 - minKneeAngle, 12, 50) : 0,
-    ramp(kneeRelRange, 0.14, 0.45),
-    ramp(hipYRange, 0.05, 0.20),
+  const lowerBodyMotion = Math.max(
+    ramp(kneeRange, 12, 43),
+    ramp(kneeRelRange, 0.12, 0.36),
   )
+  const lowerBodyDepth = Math.max(ramp(minKneeAngle, 155, 105), ramp(kneeRelRange, 0.14, 0.40))
+  const squatDepthSignal = lowerBodyMotion * Math.max(lowerBodyDepth, ramp(hipDepthRange, 0.10, 0.40))
   const asymPenalty = Math.max(
-    meanKneeAsymmetry !== null ? ramp(meanKneeAsymmetry, 18, 36) : 0,
+    ramp(meanOf(kneeAsymmetry), 18, 36),
     maxStagger !== null ? ramp(maxStagger, 0.35, 0.75) : 0,
     maxKneeYDiff !== null ? ramp(maxKneeYDiff, 0.22, 0.50) : 0,
   )
   const squatSymmetryFactor = clamp01(1 - asymPenalty)
-  const jackConflictForSquat =
-    wristElevationRange !== null &&
-    ankleSpreadRange !== null &&
-    wristElevationRange > 0.35 &&
-    ankleSpreadRange > 0.30
-      ? 0.25
-      : 1
   const squatScore = clamp01(
-    uprightSquat * squatDepthSignal * squatSymmetryFactor * jackConflictForSquat,
+    uprightSquat * squatDepthSignal * squatSymmetryFactor * jackConflict,
   )
 
   // 2. Lunge score: upright torso + knee/hip depth + asymmetric split-leg stance
   const uprightLunge =
     meanTorsoAngle !== null ? ramp(meanTorsoAngle, 28, 50) : 0.85
-  const lungeDepthSignal = Math.max(
-    ramp(kneeRange, 12, 48),
-    minKneeAngle !== null ? ramp(155 - minKneeAngle, 12, 48) : 0,
-    ramp(staggerRange, 0.16, 0.55),
-    ramp(hipYRange, 0.04, 0.18),
-    ramp(kneeRelRange, 0.10, 0.35),
-  )
   const lungeAsymSignal = Math.max(
-    ramp(meanKneeAsymmetry, 12, 30),
+    ramp(peakKneeAsymmetry, 14, 32),
     ramp(maxStagger, 0.30, 0.80),
     ramp(maxKneeYDiff, 0.16, 0.42),
   )
-  const jackConflictForLunge =
-    wristElevationRange !== null && wristElevationRange > 0.45 ? 0.35 : 1
   const lungeScore = clamp01(
-    uprightLunge * lungeDepthSignal * lungeAsymSignal * jackConflictForLunge,
-  )
-
-  // 3. Jumping jack score: upright + straight/soft knees + overhead arms and/or ankle spread oscillation
-  const uprightJack =
-    meanTorsoAngle !== null ? ramp(meanTorsoAngle, 40, 62) : 0.85
-  const legStraightFactor =
-    minKneeAngle !== null ? ramp(minKneeAngle, 95, 130) : 1
-  const armJackSignal =
-    maxWristElevation !== null && wristElevationRange !== null
-      ? 0.5 * ramp(maxWristElevation, -0.05, 0.45) +
-        0.5 * ramp(wristElevationRange, 0.22, 0.70)
-      : 0
-  const legJackSignal =
-    ankleSpreadRange !== null && maxAnkleSpread !== null
-      ? 0.65 * ramp(ankleSpreadRange, 0.18, 0.65) +
-        0.35 * ramp(maxAnkleSpread, 0.35, 0.90)
-      : 0
-
-  let jackOscillation = 0
-  if (
-    wristElevationRange !== null &&
-    ankleSpreadRange !== null
-  ) {
-    // When both arms and ankles are visible, require at least some arm motion if legs aren't spreading widely,
-    // and penalize pure lunge stride without overhead arms
-    const bothSignal = 0.5 * armJackSignal + 0.5 * legJackSignal
-    const armOrLeg =
-      armJackSignal > 0.45 && legJackSignal > 0.35
-        ? Math.min(1, bothSignal * 1.15)
-        : armJackSignal > 0.65
-          ? armJackSignal * 0.85
-          : legJackSignal > 0.65 && (hipYRange ?? 0) < 0.08
-            ? legJackSignal * 0.75
-            : bothSignal * 0.7
-    jackOscillation = armOrLeg
-  } else {
-    jackOscillation = Math.max(armJackSignal, legJackSignal)
-  }
-  const notSquatDepth =
-    hipYRange !== null && wristElevationRange !== null && wristElevationRange < 0.2
-      ? ramp(0.14 - hipYRange, 0.02, 0.09)
-      : 1
-  const jumpingJackScore = clamp01(
-    uprightJack * legStraightFactor * jackOscillation * notSquatDepth,
+    uprightLunge * lowerBodyMotion * lowerBodyDepth * lungeAsymSignal * jackConflict,
   )
 
   // 4. Push-up score: horizontal prone body (or front-facing depth) + dynamic elbow flexion
   const proneOrientation =
-    meanTorsoAngle !== null ? ramp(45 - meanTorsoAngle, 5, 25) : 0
+    ramp(meanProneAngle, 45, 20)
   const frontDepthSignal =
     elbowDepthRange !== null &&
-    (meanTorsoAngle === null || meanTorsoAngle < 55) &&
+    meanProneAngle !== null && meanProneAngle < 50 &&
     (minKneeAngle === null || minKneeAngle > 125)
       ? ramp(elbowDepthRange, 0.08, 0.25)
       : 0
-  const upperOnlyFallback =
-    meanTorsoAngle === null && minKneeAngle === null ? 0.85 : 0
   const pushupOrientation = Math.max(
     proneOrientation,
     frontDepthSignal,
-    upperOnlyFallback,
   )
   const pushupFlex = Math.max(
     ramp(elbowRange, 20, 65),
@@ -253,7 +228,7 @@ export function classifyFeatureWindow(
 
   // 5. Plank score: horizontal straight body + sustained low motion (no pushup oscillations)
   const plankOrientation =
-    meanTorsoAngle !== null ? ramp(42 - meanTorsoAngle, 5, 24) : 0
+    ramp(meanProneAngle, 40, 18)
   const plankAlignment =
     meanBodyAlignment !== null ? ramp(0.32 - meanBodyAlignment, 0.04, 0.22) : 0.75
   const staticElbow =
@@ -314,7 +289,7 @@ export function classifyFeatureWindow(
     }
   }
 
-  if (bestScore >= 0.52 && (margin >= 0.10 || bestScore >= 0.72)) {
+  if (bestScore >= 0.52 && margin >= 0.08) {
     return {
       kind: 'exercise',
       exercise: bestExercise,
@@ -341,15 +316,16 @@ export function classifyFrames(
   frames: PoseFrame[],
   windowRadiusSeconds: number = 0.75,
 ): FrameClassification[] {
-  if (frames.length === 0) return []
+  return classifyTimelineFeatures(smoothTimelineFeatures(extractTimelineFeatures(frames)), windowRadiusSeconds)
+}
 
-  const rawFeatures = extractTimelineFeatures(frames)
-  const features = smoothTimelineFeatures(rawFeatures, 1)
-
-  return features.map((center, idx) => {
-    const tMin = center.time - windowRadiusSeconds
-    const tMax = center.time + windowRadiusSeconds
-
+export function classifyTimelineFeatures(
+  features: FrameFeatures[],
+  windowRadiusSeconds: number = 0.75,
+): FrameClassification[] {
+  const windowAt = (idx: number, radius: number) => {
+    const tMin = features[idx].time - radius
+    const tMax = features[idx].time + radius
     let startIdx = idx
     while (startIdx > 0 && features[startIdx - 1].time >= tMin) {
       startIdx--
@@ -359,8 +335,22 @@ export function classifyFrames(
       endIdx++
     }
 
-    const windowSlice = features.slice(startIdx, endIdx + 1)
-    const classified = classifyFeatureWindow(windowSlice)
+    return classifyFeatureWindow(features.slice(startIdx, endIdx + 1))
+  }
+
+  return features.map((center, idx) => {
+    let classified = windowAt(idx, windowRadiusSeconds)
+    // A slow rep may reveal only part of its depth in the short window.
+    // Extend the window only when it already shows local strength movement.
+    if (classified.kind === 'unknown' && center.usable && windowRadiusSeconds === 0.75 &&
+        Math.max(classified.scores.squat, classified.scores.lunge, classified.scores.pushup) >= 0.18) {
+      const wider = windowAt(idx, 1.25)
+      const exercise = wider.exercise
+      if ((exercise === 'squat' || exercise === 'lunge' || exercise === 'pushup') &&
+          classified.scores[exercise] >= 0.18) {
+        classified = wider
+      }
+    }
 
     if (!center.usable && classified.usableRatio < 0.65) {
       return {

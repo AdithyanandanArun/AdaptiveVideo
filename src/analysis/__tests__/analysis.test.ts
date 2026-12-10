@@ -269,6 +269,83 @@ describe('analysis features and classification', () => {
     expect(jackMid.confidence).toBeGreaterThan(0.6)
   })
 
+  it.each(['arms only', 'legs only', 'opposite phases', 'cropped ankles'])('does not confuse %s with jumping jacks', variant => {
+    const frames = sampleOscillation(0, 6, 0.125, 3, (time, open) => {
+      const pose = makeJumpingJackFrame(time, open)
+      const closed = makeJumpingJackFrame(time, 0)
+      if (variant === 'legs only') {
+        for (const joint of [13, 14, 15, 16]) pose.landmarks[joint] = closed.landmarks[joint]
+      } else if (variant === 'cropped ankles') {
+        for (const joint of [27, 28]) pose.landmarks[joint].y = 1.05
+      } else {
+        const legs = variant === 'opposite phases' ? makeJumpingJackFrame(time, 1 - open) : closed
+        for (const joint of [25, 26, 27, 28]) pose.landmarks[joint] = legs.landmarks[joint]
+      }
+      return pose
+    })
+
+    expect(classifyFrames(frames).some(label => label.exercise === 'jumping-jack')).toBe(false)
+    expect(groupFramesToProgram(frames).segments.some(segment => segment.exercise === 'jumping-jack')).toBe(false)
+  })
+
+  it('recognizes a distant front-view squat even when both arms rise', () => {
+    const frames = sampleOscillation(0, 8, 0.125, 2, (time, depth) => {
+      const pose = makeJumpingJackFrame(time, depth, 1)
+      const neutral = makeJumpingJackFrame(time, 0, 1)
+      for (const joint of [25, 26, 27, 28]) pose.landmarks[joint] = neutral.landmarks[joint]
+      for (const joint of [11, 12, 13, 14, 15, 16, 23, 24]) {
+        pose.landmarks[joint].y += 0.15 * depth
+      }
+      for (const joint of [25, 26]) pose.landmarks[joint].z = -0.16 * depth
+      for (const joint of [11, 12, 13, 14, 15, 16, 23, 24, 25, 26, 27, 28]) {
+        const point = pose.landmarks[joint]
+        point.x = 0.5 + (point.x - 0.5) * 0.3
+        point.y = 0.5 + (point.y - 0.5) * 0.3
+        point.z *= 0.3
+      }
+      return pose
+    })
+
+    const program = groupFramesToProgram(frames, { duration: 8 })
+    expect(program.segments.filter(s => s.kind === 'exercise')).toMatchObject([{ exercise: 'squat', target: 2 }])
+    expect(validateProgram(program)).toBeNull()
+  })
+
+  it('recognizes a front-facing lunge with an overhead arm swing', () => {
+    const frames = sampleOscillation(0, 6, 0.125, 2, (time, depth) => {
+      const pose = makeJumpingJackFrame(time, depth, 1)
+      const hipY = 0.52 + 0.14 * depth
+      pose.landmarks[11].x = 0.40
+      pose.landmarks[12].x = 0.60
+      for (const joint of [11, 12, 13, 14, 15, 16, 23, 24]) {
+        pose.landmarks[joint].y += 0.14 * depth
+      }
+      pose.landmarks[25] = lm(0.46, 0.69, -0.19 * depth)
+      pose.landmarks[26] = lm(0.54, hipY + 0.17 * (1 - depth) + 0.09 * depth, 0.08 * depth)
+      pose.landmarks[27] = lm(0.46, 0.87)
+      pose.landmarks[28] = lm(0.54, 0.87, 0.16 * depth)
+      return pose
+    })
+
+    const program = groupFramesToProgram(frames, { duration: 6 })
+    expect(program.segments.filter(s => s.kind === 'exercise')).toMatchObject([{ exercise: 'lunge', target: 2 }])
+  })
+
+  it('recognizes push-ups filmed from the end of the mat', () => {
+    const frames = sampleOscillation(0, 6, 0.125, 2, (time, depth) => {
+      const pose = makePushupFrame(time, depth, 1)
+      for (const joint of [11, 12, 13, 14, 15, 16, 23, 24, 25, 26, 27, 28]) {
+        const point = pose.landmarks[joint]
+        point.z = point.x - 0.5
+        point.x = (joint % 2 === 0 ? 0.56 : 0.44) + (point.x - 0.56) * 0.12
+      }
+      return pose
+    })
+
+    const program = groupFramesToProgram(frames, { duration: 6 })
+    expect(program.segments.filter(s => s.kind === 'exercise')).toMatchObject([{ exercise: 'pushup', target: 2 }])
+  })
+
   it('produces honest unknown classifications for low-visibility and unrecognized movements', () => {
     const poorFrames = sampleStatic(0, 2, 0.125, t => ({
       time: t,
@@ -297,6 +374,20 @@ describe('analysis features and classification', () => {
     expect(restMid.kind).toBe('rest')
     expect(plankMid.kind).toBe('exercise')
     expect(plankMid.exercise).toBe('plank')
+  })
+
+  it('recognizes quiet standing through small landmark jitter', () => {
+    const frames = sampleStatic(0, 3, 0.125, time => {
+      const pose = makeRestFrame(time)
+      for (let joint = 11; joint <= 28; joint++) {
+        const frame = Math.round(time / 0.125)
+        pose.landmarks[joint].x += 0.007 * Math.sin(5 * joint + 2.8 * frame)
+        pose.landmarks[joint].y += 0.007 * Math.cos(2 * joint + 2.5 * frame)
+      }
+      return pose
+    })
+
+    expect(groupFramesToProgram(frames).segments.map(segment => segment.kind)).toEqual(['rest'])
   })
 })
 
@@ -404,6 +495,34 @@ describe('repetition segmentation and grouping', () => {
     const sets = program.segments.filter(s => s.kind === 'exercise' && s.exercise === 'squat')
     expect(sets).toHaveLength(2)
     expect(sets.map(s => s.reps.length)).toEqual([3, 3])
+  })
+
+  it('keeps a recognizable partial rep labeled without inventing a target', () => {
+    const frames = sampleStatic(0, 2.5, 0.125, t => makeSquatFrame(t, 1 - t / 2.5))
+    const program = groupFramesToProgram(frames, { duration: 2.5 })
+    expect(program.segments.find(segment => segment.kind === 'exercise')).toMatchObject({
+      exercise: 'squat', reps: [], target: 0,
+    })
+    expect(validateProgram(program)).toMatch(/set a repetition target/i)
+  })
+
+  it('counts full push-ups without counting the repetition already underway at the start', () => {
+    const frames = sampleStatic(0, 8.5, 0.125, time => {
+      const depth = 0.5 - 0.5 * Math.cos(2 * Math.PI * (time + 0.5) / 3)
+      return makePushupFrame(time, depth)
+    })
+    const features = smoothTimelineFeatures(extractTimelineFeatures(frames))
+    expect(segmentRepetitions(frames, features, 'pushup', 0, 8.5)).toHaveLength(2)
+  })
+
+  it('does not merge sets across sustained tracking loss', () => {
+    const frames = [
+      ...sampleOscillation(0, 6, 0.125, 2, makeSquatFrame),
+      ...sampleStatic(6, 10, 0.125, time => ({ time, landmarks: [], aspectRatio: 1 })),
+      ...sampleOscillation(10, 16, 0.125, 2, makeSquatFrame),
+    ]
+    const program = groupFramesToProgram(frames, { duration: 16 })
+    expect(program.segments.map(segment => segment.exercise ?? segment.kind)).toEqual(['squat', 'unknown', 'squat'])
   })
 })
 
@@ -658,14 +777,15 @@ describe('analyzeVideo', () => {
         paused = false
       }),
       remove: vi.fn(),
-      requestVideoFrameCallback: vi.fn((cb: () => void) => {
+      requestVideoFrameCallback: vi.fn((cb: VideoFrameRequestCallback) => {
         setTimeout(() => {
           if (!paused) {
             const next = Math.min(stopAt, video.currentTime + rate / 30)
             video.currentTime = next
             if (next >= stopAt) paused = true
           }
-          cb()
+          // The media clock can be ahead of the actual decoded frame timestamp.
+          cb(performance.now(), { mediaTime: video.currentTime - 0.01 } as VideoFrameCallbackMetadata)
         }, 0)
         return 1
       }),
@@ -677,8 +797,10 @@ describe('analyzeVideo', () => {
     vi.stubGlobal('document', { ...document, body: { appendChild }, hidden: false })
 
     const times: number[] = []
+    const mediaOffsets: number[] = []
     const detect = vi.fn(async (_source: HTMLVideoElement, time: number) => {
       times.push(time)
+      if (time > 0 && time < stopAt - 1) mediaOffsets.push(video.currentTime - time)
       return makeRestFrame(time)
     })
     const progress: number[] = []
@@ -694,6 +816,8 @@ describe('analyzeVideo', () => {
     const gaps = times.slice(1).map((t, i) => t - times[i])
     expect(Math.max(...gaps)).toBeLessThan(0.45)
     expect(times[0]).toBe(0)
+    expect(mediaOffsets.length).toBeGreaterThan(0)
+    expect(mediaOffsets.every(offset => Math.abs(offset - 0.01) < 1e-6)).toBe(true)
     expect(times.at(-1)).toBeGreaterThan(duration - 0.3)
     expect(times.length).toBeGreaterThan(duration * 4)
     expect(times.length).toBeLessThan(duration * 6)
