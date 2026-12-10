@@ -2,6 +2,9 @@ import { createLocalLandmarker, resolveLocalAssets } from './mediapipe'
 import type { LandmarkerRuntime, WorkerResponse } from './mediapipe'
 import type { PoseFrame } from '../types'
 
+const WORKER_DETECT_TIMEOUT_MS = 15_000
+const FALLBACK_FRAME_TOLERANCE_SECONDS = 0.05
+
 export interface PoseDetector {
   detect(source: HTMLVideoElement, time: number): Promise<PoseFrame>
   close(): void
@@ -138,7 +141,7 @@ export async function createPoseDetector(): Promise<PoseDetector> {
       worker.onmessage = (event: MessageEvent<WorkerResponse>) => {
         const msg = event.data
         const entry = pending.get(msg.id)
-        if (!entry) return
+        if (!entry || msg.type === 'ready') return
         pending.delete(msg.id)
         if (msg.type === 'result') {
           entry.resolve(msg.frame)
@@ -189,7 +192,21 @@ export async function createPoseDetector(): Promise<PoseDetector> {
     lastTimestampMs = timestampMs
 
     return new Promise<PoseFrame>((resolve, reject) => {
-      pending.set(id, { resolve, reject })
+      const timeout = setTimeout(() => {
+        if (!pending.has(id)) return
+        pending.delete(id)
+        reject(new Error('Pose worker detection timed out'))
+      }, WORKER_DETECT_TIMEOUT_MS)
+      pending.set(id, {
+        resolve: (frame) => {
+          clearTimeout(timeout)
+          resolve(frame)
+        },
+        reject: (error) => {
+          clearTimeout(timeout)
+          reject(error)
+        },
+      })
       try {
         activeWorker.postMessage(
           { type: 'detect', id, bitmap, timestampMs, time, aspectRatio },
@@ -198,6 +215,7 @@ export async function createPoseDetector(): Promise<PoseDetector> {
       } catch (err) {
         pending.delete(id)
         bitmap.close()
+        clearTimeout(timeout)
         reject(err instanceof Error ? err : new Error('Failed to transfer frame to worker'))
       }
     })
@@ -207,9 +225,15 @@ export async function createPoseDetector(): Promise<PoseDetector> {
     source: HTMLVideoElement,
     time: number,
     aspectRatio: number,
+    mediaTime: number,
   ): Promise<PoseFrame> => {
     const runtime = await ensureFallback()
     if (closed) throw new Error('Pose detector closed')
+    // The video may keep playing while the worker stalls or the fallback is loading.
+    // Skip this sample rather than label a later image with the old frame's time.
+    if (Math.abs(source.currentTime - mediaTime) > FALLBACK_FRAME_TOLERANCE_SECONDS) {
+      return { time, landmarks: [], aspectRatio }
+    }
     const timestampMs = nextMonotonicTimestampMs(time, lastTimestampMs)
     lastTimestampMs = timestampMs
     const landmarks = await runtime.detect(source, timestampMs)
@@ -227,6 +251,7 @@ export async function createPoseDetector(): Promise<PoseDetector> {
       if (!ready) {
         return Promise.resolve({ time, landmarks: [], aspectRatio })
       }
+      const mediaTime = source.currentTime
 
       return runSerialized(async () => {
         if (closed) throw new Error('Pose detector closed')
@@ -238,11 +263,11 @@ export async function createPoseDetector(): Promise<PoseDetector> {
             if (closed) throw err
             // Fall back to main-thread MediaPipe if ImageBitmap transfer or worker inference fails.
             teardownWorker()
-            return detectViaFallback(source, time, aspectRatio)
+            return detectViaFallback(source, time, aspectRatio, mediaTime)
           }
         }
 
-        return detectViaFallback(source, time, aspectRatio)
+        return detectViaFallback(source, time, aspectRatio, mediaTime)
       })
     },
 

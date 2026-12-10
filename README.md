@@ -28,7 +28,7 @@ Set `PLAYWRIGHT_CHROME_CHANNEL=chrome` for the browser suite to use an installed
 1. Import a local MP4 with a single instructor in frame. For the clearest results, keep their full body visible. Side views suit squats, push-ups, lunges, and planks. Use a front view for jumping jacks.
 2. Review the detected timeline. Unknown spans need a label or can be left out of the workout. Edit boundaries, rep or hold targets, and recovery before continuing. Use **Save workout** to keep the source video and timeline on this device.
 3. Choose a preferred tempo and a workout mode during calibration. **Personalized Mode** scales rep or hold targets and rest. **Technique Mode** slows the instructor and shows basic movement cues with a local camera. Choose the squat substitution if your workout contains jumping jacks.
-4. Enable the camera and check the framing and angle estimates. Clear the space around you. Manual counting is available on the same screen.
+4. Enable the camera and check the framing and angle estimates. The studio keeps the instructor video in its original proportions and adjusts your camera pane for upright or floor positions. Clear the space around you. Manual counting is available on the same screen.
 5. Pause, replay a demonstration, slow the instructor, skip, or take extra rest. If the camera loses you, regain tracking and resume.
 6. Review the report and progress trends in **History**. You can clear history or delete saved workout videos from **Library**.
 

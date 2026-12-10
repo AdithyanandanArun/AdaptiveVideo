@@ -1,15 +1,15 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { createWorkoutMovementTracker, hasUsablePose } from './motion'
-import { useCamera } from './pose/camera'
+import { POSE_MAX_AGE_MS, useCamera } from './pose/camera'
 import { clearSkeleton } from './pose/skeleton'
 import { assessPose } from './coaching'
+import { CameraOrientationTracker, defaultCameraOrientation, type CameraOrientation } from './pose/framing'
 import type { WorkoutPreferences } from './personalize'
 import { createSession } from './session'
 import type { SessionEvent, SessionState } from './session'
 import { demoMovement } from './demo'
-import type { Movement, PoseFrame, Program, SessionReport } from './types'
+import type { Exercise, Movement, PoseFrame, Program, SessionReport } from './types'
 
-const POSE_MAX_AGE_MS = 650
 const VIDEO_END_TOLERANCE = 0.15
 
 function timelineExceedsVideo(program: Program | undefined, video: HTMLVideoElement | null) {
@@ -29,6 +29,7 @@ export function useWorkout(program: Program | undefined, open: boolean, preferen
   const [coaching, setCoaching] = useState<ReturnType<typeof assessPose> | null>(null)
   const [phoneActive, setPhoneActive] = useState(false)
   const [phoneVisible, setPhoneVisible] = useState(false)
+  const [cameraOrientation, setCameraOrientation] = useState<CameraOrientation>()
   const videoRef = useRef<HTMLVideoElement>(null)
   const engine = useRef<ReturnType<typeof createSession> | null>(null)
   const activity = useRef<{ index: number; time: number; lastTick: number } | null>(null)
@@ -42,6 +43,15 @@ export function useWorkout(program: Program | undefined, open: boolean, preferen
   })
   const appliedSeek = useRef(-1)
   const phone = useRef<{ at: number; movement: Movement } | null>(null)
+  const orientation = useRef<CameraOrientationTracker | null>(null)
+  const firstExercise = program?.segments.find(segment => segment.kind === 'exercise')?.exercise
+
+  const resetOrientation = useCallback((exercise?: Exercise) => {
+    const framing = defaultCameraOrientation(exercise)
+    if (orientation.current) orientation.current.reset(framing)
+    else orientation.current = new CameraOrientationTracker(framing)
+    setCameraOrientation(framing)
+  }, [])
 
   const receivePhoneMovement = useCallback((movement: Movement | null) => {
     phone.current = movement ? { at: performance.now(), movement } : null
@@ -52,11 +62,14 @@ export function useWorkout(program: Program | undefined, open: boolean, preferen
     const at = frame.time * 1000
     if (performance.now() - at > POSE_MAX_AGE_MS) return
     const usable = hasUsablePose(frame)
+    const current = engine.current?.getState()
+    const exercise = current ? program?.segments[current.index]?.exercise : firstExercise
+    const framing = orientation.current ??= new CameraOrientationTracker(defaultCameraOrientation(exercise))
+    const previousFraming = framing.value
+    const nextFraming = framing.update(frame)
+    if (nextFraming !== previousFraming) setCameraOrientation(nextFraming)
     setVisible(usable)
     pose.current = { at, usable }
-    const current = engine.current?.getState()
-    const exercise = current ? program?.segments[current.index]?.exercise
-      : program?.segments.find(segment => segment.kind === 'exercise')?.exercise
     const coachingNext = assessPose(frame, exercise)
     setCoaching(previous => previous?.framing === coachingNext.framing && previous.angle === coachingNext.angle
       && previous.cue === coachingNext.cue && previous.ready === coachingNext.ready ? previous : coachingNext)
@@ -81,7 +94,7 @@ export function useWorkout(program: Program | undefined, open: boolean, preferen
 
     const movement = motion.current.tracker.update(frame)
     pose.current.movement = { ...movement, reps: movement.reps + motion.current.offset }
-  }, [program])
+  }, [firstExercise, program])
 
   const camera = useCamera(open && cameraEnabled, onPose)
 
@@ -122,6 +135,8 @@ export function useWorkout(program: Program | undefined, open: boolean, preferen
     const old = engine.current.getState()
     if (old.status === 'complete') return
     const next = engine.current.dispatch(event)
+    const nextExercise = program?.segments[next.index]?.exercise
+    if (next.index !== old.index && nextExercise) resetOrientation(nextExercise)
     if (next.index !== old.index || next.status !== old.status || next.replaying !== old.replaying) {
       phone.current = null
     }
@@ -136,7 +151,7 @@ export function useWorkout(program: Program | undefined, open: boolean, preferen
       setCameraEnabled(false)
       setReport(engine.current.report(event.now))
     }
-  }, [syncMedia])
+  }, [program, resetOrientation, syncMedia])
 
   const reset = useCallback(() => {
     engine.current = null
@@ -145,6 +160,8 @@ export function useWorkout(program: Program | undefined, open: boolean, preferen
     activity.current = null
     motion.current = null
     pose.current = { at: -Infinity, usable: false }
+    orientation.current = null
+    setCameraOrientation(undefined)
     setState(null)
     setVisible(false)
     setCoaching(null)
@@ -185,6 +202,7 @@ export function useWorkout(program: Program | undefined, open: boolean, preferen
       now,
     })
     const first = engine.current.getState()
+    resetOrientation(program.segments[first.index]?.exercise ?? firstExercise)
     activity.current = { index: first.index, time: 0, lastTick: now }
     motion.current = null
     pose.current.movement = undefined
@@ -283,10 +301,13 @@ export function useWorkout(program: Program | undefined, open: boolean, preferen
   }, [camera.canvasRef, dispatch, mode, open, phoneActive, program, receivePhoneMovement])
 
   return {
-    camera, coaching, dispatch, mediaError, mode, phoneActive, phoneVisible, receivePhoneMovement,
+    camera, cameraOrientation, coaching, dispatch, mediaError, mode, phoneActive, phoneVisible, receivePhoneMovement,
     report, reset, start, state, videoRef, visible,
     requestCamera() {
       pose.current = { at: -Infinity, usable: false }
+      const current = engine.current?.getState()
+      const exercise = current ? program?.segments[current.index]?.exercise : firstExercise
+      if (exercise || !orientation.current) resetOrientation(exercise)
       motion.current = null
       setVisible(false)
       setCoaching(null)
