@@ -2,6 +2,10 @@
 
 AdaptiveVideo is a local-first workout studio. Import a workout video, review its exercise timeline, and train with instructor playback that reacts to your movement.
 
+## Launch demo
+
+This 48-second walkthrough shows MP4 import, rep editing, adaptive playback, portrait and landscape framing, and a saved session. The camera demo uses prerecorded footage.
+
 ## Run locally
 
 Use Node 22.12 or newer and npm.
@@ -56,7 +60,7 @@ Choose **Try the demo** on the dashboard. The demo plays a real instructor clip 
 
 A [recorded backup](docs/demo-backup.webm) and the [verification notes](docs/verification.md) cover the tested demo and exercise clips.
 
-The video is an edited excerpt of [Daytime Workout of a Woman by KATRIN BOLOVTSOVA](https://www.pexels.com/video/daytime-workout-of-a-woman-7117089/), used under the [Pexels license](https://www.pexels.com/license/). The dashboard artwork was generated with ImageGen.
+The bundled squat clip is an edited excerpt of [Daytime Workout of a Woman by KATRIN BOLOVTSOVA](https://www.pexels.com/video/daytime-workout-of-a-woman-7117089/), used under the [Pexels license](https://www.pexels.com/license/). The dashboard artwork was generated with ImageGen.
 
 ## Data and tracking
 
