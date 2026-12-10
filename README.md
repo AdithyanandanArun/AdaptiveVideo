@@ -6,6 +6,8 @@ AdaptiveVideo is a local-first workout studio. Import a workout video, review it
 
 This 48-second walkthrough shows MP4 import, rep editing, adaptive playback, portrait and landscape framing, and a saved session. The camera demo uses prerecorded footage.
 
+https://github.com/user-attachments/assets/8c3b1e1b-219a-427c-996e-bb182ff566b4
+
 ## Run locally
 
 Use Node 22.12 or newer and npm.
