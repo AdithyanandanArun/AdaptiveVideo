@@ -1,4 +1,4 @@
-import { motionThresholds } from '../motion'
+import { motionThresholds } from '../motion/thresholds'
 import type { Landmark, PoseFrame } from '../types'
 
 export const VISIBILITY_THRESHOLD = 0.45
@@ -61,10 +61,12 @@ export interface FrameFeatures {
   shoulderDepth: number | null
   kneeYRelativeToHip: number | null
   ankleSpread: number | null
+  ankleHeightDifference: number | null
   wristElevation: number | null
   jackArmElevation: number | null
   wristSpread: number | null
   staggerRatio: number | null
+  legDepthStagger: number | null
   kneeYDiff: number | null
   motionEnergy: number
   points: Partial<Record<number, Point2D>>
@@ -191,10 +193,12 @@ export function extractFrameFeatures(frame: PoseFrame): FrameFeatures {
       shoulderDepth: null,
       kneeYRelativeToHip: null,
       ankleSpread: null,
+      ankleHeightDifference: null,
       wristElevation: null,
       jackArmElevation: null,
       wristSpread: null,
       staggerRatio: null,
+      legDepthStagger: null,
       kneeYDiff: null,
       motionEnergy: 0,
       points: {},
@@ -265,8 +269,19 @@ export function extractFrameFeatures(frame: PoseFrame): FrameFeatures {
       ? pointToLineDistance(hipMid, shMid, ankleMid) / distance2D(shMid, ankleMid)
       : null
 
-  // Depth supplies the bend that's foreshortened when the subject faces the camera.
-  const frontFacing = lSh && rSh && Math.abs(lSh.x - rSh.x) > 0.7 * bodyScale
+  // Depth supplies the bend that's foreshortened in a frontal view. Shoulder
+  // width alone is ambiguous in 3/4 poses; large left/right shoulder depth
+  // separation means the person is turned and MediaPipe's knee depth can
+  // exaggerate a normal squat into a lunge.
+  const shoulderWidth = lSh && rSh ? Math.abs(lSh.x - rSh.x) : 0
+  const shoulderDepthSeparation =
+    Number.isFinite(lms[L_SHOULDER]?.z) && Number.isFinite(lms[R_SHOULDER]?.z)
+      ? Math.abs(lms[L_SHOULDER].z - lms[R_SHOULDER].z) * aspect
+      : Infinity
+  const frontFacing =
+    lSh && rSh &&
+    shoulderWidth > 0.7 * bodyScale &&
+    shoulderDepthSeparation < 0.75 * shoulderWidth
   const kneeAngle = (hip: number, knee: number, ankle: number) => {
     const a = pts[hip], b = pts[knee], c = pts[ankle]
     if (!a || !b || !c) return null
@@ -350,6 +365,8 @@ export function extractFrameFeatures(frame: PoseFrame): FrameFeatures {
 
   const ankleSpread =
     lAnkle && rAnkle ? Math.abs(lAnkle.x - rAnkle.x) / bodyScale : null
+  const ankleHeightDifference =
+    lAnkle && rAnkle ? Math.abs(lAnkle.y - rAnkle.y) / bodyScale : null
   const wristElevation =
     shMid && wrMid ? (shMid.y - wrMid.y) / bodyScale : null
   const jackArmElevation =
@@ -368,6 +385,21 @@ export function extractFrameFeatures(frame: PoseFrame): FrameFeatures {
       : 0
     staggerRatio = Math.max(kneeOffset, ankleOffset) / bodyScale
   }
+
+  const legDepthStagger = frontFacing && lHip && rHip && lKnee && rKnee &&
+      lAnkle && rAnkle &&
+      [L_HIP, R_HIP, L_KNEE, R_KNEE, L_ANKLE, R_ANKLE].every(index => Number.isFinite(lms[index].z))
+    ? Math.max(
+        Math.abs(
+          (lms[L_KNEE].z - lms[L_HIP].z) -
+          (lms[R_KNEE].z - lms[R_HIP].z),
+        ),
+        Math.abs(
+          (lms[L_ANKLE].z - lms[L_HIP].z) -
+          (lms[R_ANKLE].z - lms[R_HIP].z),
+        ),
+      ) * aspect / bodyScale
+    : null
 
   const kneeYDiff =
     lKnee && rKnee ? Math.abs(lKnee.y - rKnee.y) / bodyScale : null
@@ -397,17 +429,126 @@ export function extractFrameFeatures(frame: PoseFrame): FrameFeatures {
     shoulderDepth,
     kneeYRelativeToHip,
     ankleSpread,
+    ankleHeightDifference,
     wristElevation,
     jackArmElevation,
     wristSpread,
     staggerRatio,
+    legDepthStagger,
     kneeYDiff,
     motionEnergy: 0,
     points: pts,
   }
 }
 
+function rotatedFrameVotes(frames: PoseFrame[]): {
+  eligible: number
+  rotate: number
+  horizontalParallel: number
+  parallel: number
+} {
+  const counts = { eligible: 0, rotate: 0, horizontalParallel: 0, parallel: 0 }
+  for (const frame of frames) {
+    const aspect = Number.isFinite(frame.aspectRatio) && frame.aspectRatio > 0 ? frame.aspectRatio : 1
+    const lms = frame.landmarks ?? []
+    const sh = midpoint2D(
+      getVisible(lms, L_SHOULDER) ? toAspectPoint(getVisible(lms, L_SHOULDER)!, aspect) : null,
+      getVisible(lms, R_SHOULDER) ? toAspectPoint(getVisible(lms, R_SHOULDER)!, aspect) : null,
+    )
+    const hip = midpoint2D(
+      getVisible(lms, L_HIP) ? toAspectPoint(getVisible(lms, L_HIP)!, aspect) : null,
+      getVisible(lms, R_HIP) ? toAspectPoint(getVisible(lms, R_HIP)!, aspect) : null,
+    )
+    const wrist = midpoint2D(
+      getVisible(lms, L_WRIST) ? toAspectPoint(getVisible(lms, L_WRIST)!, aspect) : null,
+      getVisible(lms, R_WRIST) ? toAspectPoint(getVisible(lms, R_WRIST)!, aspect) : null,
+    )
+    if (!sh || !hip || !wrist) continue
+
+    const torsoX = sh.x - hip.x
+    const torsoY = sh.y - hip.y
+    const armX = wrist.x - sh.x
+    const armY = wrist.y - sh.y
+    const torsoLength = Math.hypot(torsoX, torsoY)
+    const armLength = Math.hypot(armX, armY)
+    if (torsoLength < 0.04 || armLength < 0.03) continue
+
+    const alignment = Math.abs((torsoX * armX + torsoY * armY) / (torsoLength * armLength))
+    const parallel = alignment > 0.75
+    const perpendicular = alignment < 0.30
+    if (!parallel && !perpendicular) continue
+
+    const torsoVertical = Math.abs(torsoY) >= Math.abs(torsoX)
+    counts.eligible++
+    if (parallel) {
+      counts.parallel++
+      if (!torsoVertical) {
+        counts.rotate++
+        counts.horizontalParallel++
+      }
+    } else if (torsoVertical) {
+      // Upright arms are usually parallel to the torso. If a largely horizontal
+      // arm is consistently perpendicular to a vertical torso, this may be a
+      // horizontal exercise filmed after a 90-degree camera rotation.
+      counts.rotate++
+    }
+  }
+  return counts
+}
+
+/**
+ * Detect videos whose standing subject is encoded sideways without rotation
+ * metadata. Require many high-confidence poses and strong torso/arm agreement
+ * so ordinary horizontal push-ups are not mistaken for rotated standing clips.
+ */
+export function normalizeVideoOrientation(frames: PoseFrame[]): PoseFrame[] {
+  const votes = rotatedFrameVotes(frames)
+  if (
+    votes.eligible < 40 ||
+    votes.parallel / votes.eligible < 0.65 ||
+    votes.horizontalParallel / Math.max(1, votes.parallel) < 0.80 ||
+    votes.rotate / votes.eligible < 0.80
+  ) {
+    return frames
+  }
+
+  const first = frames.find(frame => {
+    const nose = getVisible(frame.landmarks ?? [], 0)
+    const ankle = midpoint2D(
+      getVisible(frame.landmarks ?? [], L_ANKLE),
+      getVisible(frame.landmarks ?? [], R_ANKLE),
+    )
+    return nose && ankle && Math.abs(nose.x - ankle.x) > 0.02
+  })
+  const nose = first ? getVisible(first.landmarks, 0) : null
+  const ankle = first
+    ? midpoint2D(getVisible(first.landmarks, L_ANKLE), getVisible(first.landmarks, R_ANKLE))
+    : null
+  if (!nose || !ankle) return frames
+
+  // Point the head toward the top of the normalized frame whichever way the
+  // source was rolled. Rotating coordinates also requires swapping aspect.
+  const rotateClockwise = nose.x < ankle.x
+  return frames.map(frame => {
+    const aspect = Number.isFinite(frame.aspectRatio) && frame.aspectRatio > 0 ? frame.aspectRatio : 1
+    return {
+      ...frame,
+      aspectRatio: 1 / aspect,
+      landmarks: (frame.landmarks ?? []).map(point => ({
+        ...point,
+        x: rotateClockwise ? 1 - point.y : point.y,
+        y: rotateClockwise ? point.x : 1 - point.x,
+        z: point.z * aspect,
+      })),
+    }
+  })
+}
+
 export function extractTimelineFeatures(frames: PoseFrame[]): FrameFeatures[] {
+  return extractTimelineFeaturesFromNormalized(normalizeVideoOrientation(frames))
+}
+
+export function extractTimelineFeaturesFromNormalized(frames: PoseFrame[]): FrameFeatures[] {
   const raw = frames.map(extractFrameFeatures)
 
   for (let i = 1; i < raw.length; i++) {
@@ -494,6 +635,7 @@ export function smoothTimelineFeatures(
       jackArmElevation: smooth('jackArmElevation'),
       wristSpread: smooth('wristSpread'),
       staggerRatio: smooth('staggerRatio'),
+      legDepthStagger: smooth('legDepthStagger'),
       kneeYDiff: smooth('kneeYDiff'),
       motionEnergy: smooth('motionEnergy') ?? f.motionEnergy,
     }

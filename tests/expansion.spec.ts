@@ -42,6 +42,7 @@ async function openWorkout(page: Page, exercise: 'squat' | 'jumping-jack') {
 test('technique, preferred tempo and substitutions reach playback, report and history', async ({ page }) => {
   await page.setViewportSize({ width: 375, height: 812 })
   await openWorkout(page, 'jumping-jack')
+  await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375)
   await page.getByLabel('Workout mode').selectOption('personalized')
   await page.getByLabel('Difficulty').selectOption('lighter')
   await page.getByLabel('Preferred tempo').selectOption('5')

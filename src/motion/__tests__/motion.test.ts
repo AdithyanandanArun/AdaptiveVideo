@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { createMovementTracker, hasUsablePose } from '../index'
+import { createMovementTracker, createWorkoutMovementTracker, hasUsablePose } from '../index'
 import type { Landmark, Movement, PoseFrame } from '../../types'
 
 const FPS = 30
@@ -44,6 +44,14 @@ function squatFrame(knee: number, index: number, lowVisibility: number[] = [], a
   const far = squatLeg(knee, 0.53)
   const far24 = { 24: far[23], 26: far[25], 28: far[27] }
   return frameAt({ ...near, ...far24 }, index, aspect, lowVisibility)
+}
+
+// Add a clear upright torso to the side-view knee geometry for workout matching.
+function workoutSquatFrame(knee: number, index: number): PoseFrame {
+  const frame = squatFrame(knee, index)
+  const torso = frameAt({ 11: { x: 0.46, y: 0.3 }, 12: { x: 0.54, y: 0.3 } }, index)
+  for (const i of [11, 12]) frame.landmarks[i] = torso.landmarks[i]
+  return frame
 }
 
 function pushupFrame(elbow: number, index: number, farElbow = elbow, farVisibility = 0.95): PoseFrame {
@@ -157,6 +165,34 @@ describe('Motion Tracking', () => {
   })
 
   describe('squat', () => {
+    it('counts a full rep when the upright body and knee geometry match a squat', () => {
+      const frames = squatProfile(90).map((k, i) => workoutSquatFrame(k, i))
+      const tracker = createWorkoutMovementTracker('squat')
+      const tracked = frames.map(frame => tracker.update(frame))
+      expect(tracked.at(-1)?.reps).toBe(1)
+    })
+
+    it('does not publish phases or count reps for a deep bend with a horizontal torso', () => {
+      const tracker = createWorkoutMovementTracker('squat')
+      const frames = squatProfile(90).map((k, i) => {
+        const frame = workoutSquatFrame(k, i)
+        frame.landmarks[11] = frameAt({ 11: { x: 0.2, y: 0.5 } }, i).landmarks[11]
+        frame.landmarks[12] = frameAt({ 12: { x: 0.2, y: 0.5 } }, i).landmarks[12]
+        return frame
+      })
+      const moves = frames.map(frame => tracker.update(frame))
+      expect(moves.at(-1)?.reps).toBe(0)
+      expect(moves.every(move => move.phase === null)).toBe(true)
+    })
+
+    it('does not use a squat to pace or complete a lunge', () => {
+      const tracker = createWorkoutMovementTracker('lunge')
+      const moves = squatProfile(85).map((knee, i) => tracker.update(workoutSquatFrame(knee, i)))
+      expect(moves.at(-1)?.reps).toBe(0)
+      expect(moves.every(move => move.phase === null)).toBe(true)
+      expect(moves.some(move => move.matching === false)).toBe(true)
+    })
+
     it('requires neutral at the start and after an idle tracking gap', () => {
       const clipped = [...sweep(145, 90, 9), ...sweep(90, 170, 12)]
       const tracker = createMovementTracker('squat')

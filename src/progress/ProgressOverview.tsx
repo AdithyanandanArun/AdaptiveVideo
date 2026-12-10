@@ -1,4 +1,4 @@
-import { Activity, Calendar, CheckCircle2, Clock3, Flame, Info } from 'lucide-react'
+import { Activity, Calendar, CheckCircle2, Clock3, Flame, Info } from '../ui/ink-icons'
 import type { SessionReport } from '../types'
 import { summarizeProgress, type CalendarDayBucket } from './metrics'
 import './ProgressOverview.css'

@@ -105,7 +105,9 @@ function selectExerciseSignal(
           const legDepth = (legs[i] - minLegs) / legRange
           return {
             time: f.time,
-            value: Math.min(armDepth, legDepth),
+            // Mean tolerates a noisier limb while neutral still requires both
+            // arms and legs to be closed.
+            value: 0.5 * (armDepth + legDepth),
             neutral: armDepth <= 0.35 && legDepth <= 0.35,
           }
         }),
@@ -209,14 +211,16 @@ export function segmentRepetitions(
 
   // The live jack tracker can arm with one visible arm. Imported videos use
   // the paired signal so a single moving limb cannot create a jack rep.
-  const motionReps = exercise === 'jumping-jack' ? [] : collectMotionTrackerReps(frames, exercise, segStart, segEnd)
+  const motionReps = () => exercise === 'jumping-jack'
+    ? []
+    : collectMotionTrackerReps(frames, exercise, segStart, segEnd)
   const { samples: rawSamples, minExcursion } = selectExerciseSignal(
     features,
     exercise,
   )
 
   if (rawSamples.length < 3) {
-    return motionReps
+    return motionReps()
   }
 
   const samples = smoothSignal(rawSamples)
@@ -226,7 +230,7 @@ export function segmentRepetitions(
   const excursion = maxVal - minVal
 
   if (excursion < minExcursion) {
-    return motionReps
+    return motionReps()
   }
 
   const norm = values.map(v => (v - minVal) / excursion)
@@ -283,6 +287,7 @@ export function segmentRepetitions(
             : (startT + endT) / 2
         if (
           peakVal >= peakThreshold &&
+          (peakVal - Math.max(norm[repStartIdx], v)) * excursion >= minExcursion * 0.55 &&
           endT - startT >= 0.38 &&
           endT - startT <= motionThresholds.maxRepSeconds &&
           startT < bottomT &&
@@ -300,8 +305,8 @@ export function segmentRepetitions(
     }
   }
 
-  if (reps.length === 0 && motionReps.length > 0) {
-    return motionReps
-  }
+  // If the planted-hand signal saw movement but no complete push-up, the
+  // elbow-only counter can still hallucinate a rep from the clipped descent.
+  if (reps.length === 0 && exercise !== 'pushup') return motionReps()
   return reps
 }

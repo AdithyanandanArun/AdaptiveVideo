@@ -145,7 +145,9 @@ export function classifyFeatureWindow(
   ])
 
   const kneeAsymmetry = usable.map(f => f.kneeAsymmetry)
+  const meanKneeAsymmetry = meanOf(kneeAsymmetry)
   const peakKneeAsymmetry = maxOf(kneeAsymmetry)
+  const meanKneeYDiff = meanOf(usable.map(f => f.kneeYDiff))
   const hipYRange = rangeOf(usable.map(f => f.hipY))
   const hipDepthRange = rangeOf(usable.map(f => f.hipDepth))
   const kneeRelRange = rangeOf(usable.map(f => f.kneeYRelativeToHip))
@@ -157,6 +159,7 @@ export function classifyFeatureWindow(
     rangeOf(usable.map(f => f.rightElbowAngle)),
   ])
   const elbowDepthRange = rangeOf(usable.map(f => f.elbowDepth))
+  const shoulderDepthRange = rangeOf(usable.map(f => f.shoulderDepth))
 
   const ankleSpreadRange = rangeOf(usable.map(f => f.ankleSpread))
 
@@ -164,10 +167,23 @@ export function classifyFeatureWindow(
   const wristElevationRange = rangeOf(usable.map(f => f.wristElevation))
 
   const maxStagger = maxOf(usable.map(f => f.staggerRatio))
+  const staggerRange = rangeOf(usable.map(f => f.staggerRatio))
+  const maxLegDepthStagger = maxOf(usable.map(f => f.legDepthStagger))
   const maxKneeYDiff = maxOf(usable.map(f => f.kneeYDiff))
 
   const jumpingJackScore = scoreJumpingJack(usable, windowFeatures.length, meanTorsoAngle)
   const jackConflict = 1 - 0.75 * jumpingJackScore
+
+  // High knees, kicks and standing quad stretches can flex a knee as far as
+  // a squat/lunge. The working foot rises, instead of the hips lowering
+  // between two supported feet. Require repeated evidence before rejecting.
+  const bentWithFeet = usable.filter(frame =>
+    frame.ankleHeightDifference !== null && frame.minKneeAngle !== null && frame.minKneeAngle < 135,
+  )
+  const footLiftRatio = bentWithFeet.length >= 3
+    ? bentWithFeet.filter(frame => (frame.ankleHeightDifference ?? 0) > 0.60).length / bentWithFeet.length
+    : 0
+  const groundedStrength = 1 - ramp(footLiftRatio, 0.42, 0.78)
 
   // 1. Squat score: upright torso + symmetric lower-body flexion/vertical drop
   const uprightSquat =
@@ -178,14 +194,15 @@ export function classifyFeatureWindow(
   )
   const lowerBodyDepth = Math.max(ramp(minKneeAngle, 155, 105), ramp(kneeRelRange, 0.14, 0.40))
   const squatDepthSignal = lowerBodyMotion * Math.max(lowerBodyDepth, ramp(hipDepthRange, 0.10, 0.40))
+  // Mild persistent left/right differences are common in 3/4 views and should
+  // not erase a squat; reserve the penalty for strong asymmetry or split stance.
   const asymPenalty = Math.max(
-    ramp(meanOf(kneeAsymmetry), 18, 36),
-    maxStagger !== null ? ramp(maxStagger, 0.35, 0.75) : 0,
-    maxKneeYDiff !== null ? ramp(maxKneeYDiff, 0.22, 0.50) : 0,
+    ramp(meanKneeAsymmetry, 32, 55),
+    maxStagger !== null ? ramp(maxStagger, 0.70, 0.95) : 0,
   )
   const squatSymmetryFactor = clamp01(1 - asymPenalty)
   const squatScore = clamp01(
-    uprightSquat * squatDepthSignal * squatSymmetryFactor * jackConflict,
+    uprightSquat * squatDepthSignal * squatSymmetryFactor * jackConflict * groundedStrength,
   )
 
   // 2. Lunge score: upright torso + knee/hip depth + asymmetric split-leg stance
@@ -195,14 +212,49 @@ export function classifyFeatureWindow(
     ramp(peakKneeAsymmetry, 14, 32),
     ramp(maxStagger, 0.30, 0.80),
     ramp(maxKneeYDiff, 0.16, 0.42),
+    ramp(maxLegDepthStagger, 0.30, 0.80),
   )
-  const lungeScore = clamp01(
-    uprightLunge * lowerBodyMotion * lowerBodyDepth * lungeAsymSignal * jackConflict,
+  const lungeDepthSignal = Math.max(
+    ramp(kneeRange, 12, 48),
+    ramp(minKneeAngle !== null ? 155 - minKneeAngle : null, 12, 48),
+    ramp(staggerRange, 0.16, 0.55),
+    ramp(hipYRange, 0.04, 0.18),
+    ramp(kneeRelRange, 0.10, 0.35),
   )
+  const rawLungeScore = clamp01(
+    uprightLunge * lungeDepthSignal * lungeAsymSignal * jackConflict * groundedStrength,
+  )
+  // Projection can make diagonal squats look split-stanced, while ordinary
+  // squats in 3/4 view may have one knee appear lower. Keep squat depth when
+  // either the torso leans with compact feet, or both knees descend together.
+  const diagonalSquatProjection =
+    meanTorsoAngle !== null &&
+    meanTorsoAngle < 75 &&
+    (maxStagger ?? 0) < 0.55 &&
+    (meanKneeYDiff ?? 0) > 0.12
+  const symmetricSquatProjection =
+    lowerBodyMotion > 0.4 &&
+    lowerBodyDepth > 0.4 &&
+    maxStagger !== null && maxStagger < 0.65 &&
+    (maxLegDepthStagger ?? 0) < 0.55 &&
+    (meanKneeYDiff ?? 0) < 0.12
+  const lungeScore =
+    diagonalSquatProjection || symmetricSquatProjection
+      ? Math.min(rawLungeScore, 0.35)
+      : rawLungeScore
 
   // 4. Push-up score: horizontal prone body (or front-facing depth) + dynamic elbow flexion
-  const proneOrientation =
-    ramp(meanProneAngle, 45, 20)
+  // A forward lean in a diagonal squat can look "prone" in MediaPipe z even
+  // though the person is upright. Require the lower body to stay quiet before
+  // allowing 3D prone orientation to vote for a push-up. Clear image-plane
+  // horizontality or strong elbow flexion remains useful for side/end-view
+  // push-ups, where the lower body can be foreshortened.
+  const proneLowerBodyStability = ramp(0.75 - lowerBodyMotion, 0.05, 0.45)
+  const imagePlaneProne =
+    meanTorsoAngle !== null ? ramp(45 - meanTorsoAngle, 5, 25) : 0
+  const depthProneStability = Math.max(proneLowerBodyStability, ramp(elbowRange, 40, 70))
+  const depthProne = ramp(meanProneAngle, 45, 20) * depthProneStability
+  const proneOrientation = Math.max(imagePlaneProne, depthProne)
   const frontDepthSignal =
     elbowDepthRange !== null &&
     meanProneAngle !== null && meanProneAngle < 50 &&
@@ -217,12 +269,12 @@ export function classifyFeatureWindow(
     ramp(elbowRange, 20, 65),
     minElbowAngle !== null ? ramp(150 - minElbowAngle, 15, 55) : 0,
     ramp(elbowDepthRange, 0.08, 0.24),
-    ramp(shoulderYRange, 0.04, 0.16),
+    ramp(shoulderDepthRange, 0.04, 0.16),
   )
   const pushupDynamic = Math.max(
     ramp(elbowRange, 16, 38),
     ramp(elbowDepthRange, 0.06, 0.18),
-    ramp(shoulderYRange, 0.03, 0.11),
+    ramp(shoulderDepthRange, 0.03, 0.11),
   )
   const pushupScore = clamp01(pushupOrientation * pushupFlex * pushupDynamic)
 
@@ -230,7 +282,7 @@ export function classifyFeatureWindow(
   const plankOrientation =
     ramp(meanProneAngle, 40, 18)
   const plankAlignment =
-    meanBodyAlignment !== null ? ramp(0.32 - meanBodyAlignment, 0.04, 0.22) : 0.75
+    meanBodyAlignment !== null ? ramp(0.42 - meanBodyAlignment, 0.04, 0.26) : 0.75
   const staticElbow =
     elbowRange !== null ? ramp(28 - elbowRange, 4, 18) : 1
   const staticDepth =

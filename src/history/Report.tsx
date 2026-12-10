@@ -1,4 +1,4 @@
-import { Activity, ArrowLeft, ArrowRight, Check, Clock3, Gauge, RotateCcw, Sparkles, Timer } from 'lucide-react'
+import { Activity, ArrowLeft, ArrowRight, Check, Clock3, Gauge, RotateCcw, Sparkles, Timer } from '../ui/ink-icons'
 import { exercises, type SessionReport } from '../types'
 import './Report.css'
 
@@ -59,7 +59,14 @@ export default function Report({ report, onHome, onReplay }: {
           <h1 id="report-title">{report.title}</h1>
           <p className="report-intro">{allComplete ? 'Every planned exercise, done.' : 'Your work, captured on this device.'}</p>
         </div>
-        <div className="report-stamp" aria-hidden="true"><Activity size={31} /><span>SESSION<br />REPORT</span></div>
+        <div className="report-stamp" aria-hidden="true">
+          <svg className="report-stamp-art" viewBox="0 0 72 48" focusable="false">
+            <path className="stamp-plate stamp-plate-back" d="M8 8 59 5l7 7-3 27-7 5-48-2-4-6 1-22z" />
+            <path className="stamp-plate stamp-plate-front" d="m11 5 49 2 5 7-3 27-7 3-48-4-3-6 2-23z" />
+            <path className="stamp-mark" d="m23 26 8 8 18-21" />
+          </svg>
+          <span>SESSION<br />REPORT</span>
+        </div>
       </header>
 
       <div className="report-metrics" aria-label="Workout summary">

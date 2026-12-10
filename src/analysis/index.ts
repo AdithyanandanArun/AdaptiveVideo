@@ -40,7 +40,7 @@ const VALID_KINDS = new Set<SegmentKind>([
 const MIN_PLAYBACK_RATE = 0.25
 const MAX_PLAYBACK_RATE = 6
 const FRAME_WAIT_MS = 120
-const PLAYBACK_STALL_MS = 1_000
+const PLAYBACK_STALL_MS = 350
 const METADATA_TIMEOUT_MS = 12_000
 const SEEK_TIMEOUT_MS = 5_000
 const TIME_EPSILON = 1e-3
@@ -109,30 +109,6 @@ function waitForNextFrame(video: HTMLVideoElement, signal: AbortSignal): Promise
   })
 }
 
-function waitUntilVisible(signal: AbortSignal): Promise<void> {
-  return new Promise((resolve, reject) => {
-    if (!document.hidden) {
-      resolve()
-      return
-    }
-    const done = () => {
-      document.removeEventListener('visibilitychange', onChange)
-      signal.removeEventListener('abort', onAbort)
-    }
-    const onChange = () => {
-      if (document.hidden) return
-      done()
-      resolve()
-    }
-    const onAbort = () => {
-      done()
-      reject(toAbortError(signal))
-    }
-    document.addEventListener('visibilitychange', onChange)
-    signal.addEventListener('abort', onAbort, { once: true })
-  })
-}
-
 async function tryPlay(video: HTMLVideoElement): Promise<boolean> {
   try {
     await video.play()
@@ -156,7 +132,7 @@ async function sampleByPlayback(
   signal: AbortSignal,
   onProgress: (fraction: number) => void,
 ): Promise<number> {
-  if (typeof video.requestVideoFrameCallback !== 'function' || !document.body) return 0
+  if (typeof video.requestVideoFrameCallback !== 'function' || !document.body || document.hidden) return 0
   const step = sampleStepFor(duration)
   // Browsers only present frames for attached media, so keep the element in the page but unseen.
   video.style.cssText =
@@ -165,6 +141,25 @@ async function sampleByPlayback(
 
   let lastSample = -Infinity
   let inferenceMs = 40
+  let lastPresented = lastSample
+  let lastFrameAt = performance.now()
+  let recovered = false
+  const recoverPlayback = async (): Promise<boolean> => {
+    video.pause()
+    if (recovered) return false
+    recovered = true
+    const recoveryTime = Math.min(Math.max(0, duration - 0.03), Number.isFinite(lastSample) ? lastSample + step : 0)
+    if (recoveryTime <= lastSample || !(await seekToDecodedFrame(video, recoveryTime, signal)) || !isDecodedFrameReady(video)) return false
+    const frame = await detector.detect(video, recoveryTime)
+    throwIfAborted(signal)
+    frames.push(frame)
+    lastSample = recoveryTime
+    onProgress(Math.min(0.99, recoveryTime / duration))
+    if (!(await tryPlay(video))) return false
+    lastPresented = recoveryTime
+    lastFrameAt = performance.now()
+    return true
+  }
   if (isDecodedFrameReady(video)) {
     // The first inference compiles GPU shaders or warms up WASM, so run it before the clock starts.
     lastSample = video.currentTime
@@ -173,16 +168,14 @@ async function sampleByPlayback(
   }
   video.playbackRate = 1
   if (!(await tryPlay(video))) return Math.max(0, lastSample)
-  let lastPresented = lastSample
-  let lastFrameAt = performance.now()
+  lastPresented = lastSample
+  lastFrameAt = performance.now()
   while (!video.ended) {
     throwIfAborted(signal)
     if (document.hidden) {
-      // Hidden tabs stop presenting frames, so pause instead of skipping footage.
-      video.pause()
-      await waitUntilVisible(signal)
-      if (!(await tryPlay(video))) break
-      lastFrameAt = performance.now()
+      // Background tabs often suspend frame callbacks. Return to the seek sampler,
+      // which can still decode requested timestamps without waiting for visibility.
+      break
     } else if (video.paused && !(await tryPlay(video))) {
       break
     }
@@ -190,14 +183,19 @@ async function sampleByPlayback(
     const time = await waitForNextFrame(video, signal)
     throwIfAborted(signal)
     if (time === null || !Number.isFinite(time) || time <= lastPresented) {
-      if (performance.now() - lastFrameAt >= PLAYBACK_STALL_MS || video.error) break
+      if (performance.now() - lastFrameAt >= PLAYBACK_STALL_MS || video.error) {
+        if (video.error || !(await recoverPlayback())) break
+      }
       continue
     }
     lastPresented = time
     lastFrameAt = performance.now()
-    // If decoding or inference couldn't keep up, seek from the last good
-    // sample instead of skipping over motion we haven't analyzed.
-    if (Number.isFinite(lastSample) && time - lastSample > step * 2.5) break
+    // A single delayed frame should not force the entire tail into seek mode.
+    // Fill the next planned timestamp and resume playback from there.
+    if (Number.isFinite(lastSample) && time - lastSample > step * 2.5) {
+      if (!(await recoverPlayback())) break
+      continue
+    }
     if (time - lastSample < step * 0.9 || !isDecodedFrameReady(video)) continue
 
     const started = performance.now()
@@ -206,6 +204,7 @@ async function sampleByPlayback(
     inferenceMs = 0.8 * inferenceMs + 0.2 * Math.max(1, performance.now() - started)
     frames.push(frame)
     lastSample = time
+    recovered = false
     const rate = (step * 1000 * 0.55) / inferenceMs
     video.playbackRate = Math.min(MAX_PLAYBACK_RATE, Math.max(MIN_PLAYBACK_RATE, rate))
     lastFrameAt = performance.now()
@@ -454,6 +453,7 @@ export async function analyzeVideo(
 
     const step = sampleStepFor(duration)
     const sampleTimes = computeSampleTimes(duration, frames.length ? reached + step : 0)
+    let missedInARow = 0
     for (let i = 0; i < sampleTimes.length; i++) {
       throwIfAborted(signal)
 
@@ -462,6 +462,7 @@ export async function analyzeVideo(
       throwIfAborted(signal)
 
       if (decoded && isDecodedFrameReady(video)) {
+        missedInARow = 0
         decodedCount++
         const sampleTime =
           Number.isFinite(video.currentTime) && video.currentTime >= 0
@@ -471,6 +472,7 @@ export async function analyzeVideo(
         throwIfAborted(signal)
         frames.push(frame)
       } else {
+        if (++missedInARow === 3) throw new Error('Video decoding stalled. Try a shorter clip or an H.264 MP4.')
         frames.push({ time: targetTime, landmarks: [], aspectRatio: 1 })
       }
 

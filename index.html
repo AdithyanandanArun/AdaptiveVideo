@@ -3,9 +3,18 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="theme-color" content="#121211" />
+    <meta name="theme-color" content="#e9e4d6" />
     <meta name="description" content="AdaptiveVideo adjusts your workout video to your movement and tempo. Camera and workout data stay on your device." />
-    <link rel="icon" type="image/png" href="/icon-192.png" />
+    <link rel="icon" type="image/svg+xml" sizes="any" href="/shoe-stamp.svg" />
+    <script>
+      let theme;
+      try { theme = localStorage.getItem('adaptivevideo-theme'); } catch {}
+      if (theme !== 'light' && theme !== 'dark') {
+        theme = matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+      }
+      document.documentElement.dataset.theme = theme;
+      if (theme === 'dark') document.querySelector('meta[name="theme-color"]').content = '#1c1512';
+    </script>
     <title>AdaptiveVideo | Workout Studio</title>
   </head>
   <body>

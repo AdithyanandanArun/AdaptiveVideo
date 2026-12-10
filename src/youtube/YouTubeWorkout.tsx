@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { ArrowLeft, ArrowUpRight, Download, Film, Minus, Plus, Play, Shield } from 'lucide-react'
+import { ArrowLeft, ArrowUpRight, Download, Minus, Plus, Play, Shield } from '../ui/ink-icons'
 import { exercises, type Exercise, type SessionReport } from '../types'
 import { buildYouTubeEmbedUrl, buildYouTubeWatchUrl, parseYouTubeUrl, type YouTubeVideoLink } from './links'
 import './youtube.css'
@@ -54,7 +54,10 @@ export function YouTubeWorkout({ initialUrl = '', onDownload, onExit, onComplete
       return
     }
     setLinkError('')
-    if ((event.nativeEvent as SubmitEvent).submitter?.getAttribute('value') === 'download') {
+    const submitter = (event.nativeEvent as SubmitEvent).submitter
+    // Enter submits the form without a submitter in some browsers. On localhost,
+    // make that path match the primary action: download and analyze.
+    if (submitter?.getAttribute('value') === 'download' || (!submitter && local)) {
       void onDownload(next)
       return
     }
@@ -134,14 +137,20 @@ export function YouTubeWorkout({ initialUrl = '', onDownload, onExit, onComplete
       <header className="youtube-heading">
         <button className="button button-quiet" type="button" onClick={onExit}><ArrowLeft size={17} aria-hidden="true" /> Exit</button>
         <div>
-          <h1 id="youtube-title">YouTube workout</h1>
+          <span className="print-kicker">Video import</span>
+          <h1 id="youtube-title"><svg className="youtube-print-mark" viewBox="0 0 62 44" aria-hidden="true">
+            <path className="youtube-print-shadow" d="M8 5h42v29H8z" />
+            <path className="youtube-print-frame" d="M4 8h42v29H4z" />
+            <path className="youtube-print-play" d="m20 15 13 7-13 7z" />
+            <path className="youtube-print-tally" d="M51 11v7m5-7v7m-5 6v7m5-7v7" />
+          </svg> YouTube workout</h1>
         </div>
       </header>
 
       <div className="youtube-disclosure" role="note">
         <Shield size={19} aria-hidden="true" />
-        <p>Loading the player or downloading a video connects to YouTube. {local
-          ? 'Use Download and analyze for videos you have permission to download automatically.'
+        <p>Loading or downloading connects to YouTube. {local
+          ? 'Download only videos you have permission to use.'
           : 'Open AdaptiveVideo on localhost to download and analyze a video, or import an MP4.'}</p>
       </div>
 
@@ -153,10 +162,10 @@ export function YouTubeWorkout({ initialUrl = '', onDownload, onExit, onComplete
               onChange={event => { setInput(event.currentTarget.value); setLinkError('') }}
               aria-invalid={Boolean(linkError)} aria-describedby={linkError ? 'youtube-link-error' : undefined} />
             <div className="youtube-link-actions">
-              <button className="button button-quiet" type="submit" value="embed"><Play size={16} aria-hidden="true" /> Load video</button>
               {local && <button className="button button-primary" type="submit" value="download">
                 <Download size={16} aria-hidden="true" /> Download and analyze
               </button>}
+              <button className="button button-quiet" type="submit" value="embed"><Play size={16} aria-hidden="true" /> Load video</button>
             </div>
             {linkError && <p className="youtube-error" id="youtube-link-error" role="alert">{linkError}</p>}
           </form>
@@ -171,12 +180,10 @@ export function YouTubeWorkout({ initialUrl = '', onDownload, onExit, onComplete
                 Trouble with the embedded player? Open on YouTube <ArrowUpRight size={15} aria-hidden="true" />
               </a>
             </>
-          ) : (
-            <div className="youtube-placeholder"><Film size={30} aria-hidden="true" /><p>Load a YouTube link to show its standard player controls here.</p></div>
-          )}
+          ) : <p className="youtube-mode-note">Use <strong>Load video</strong> if you prefer to follow along and count manually.</p>}
         </section>
 
-        <section className="youtube-tracker panel" aria-labelledby="manual-tracker-title">
+        {parsed ? <section className="youtube-tracker panel" aria-labelledby="manual-tracker-title">
           <h2 id="manual-tracker-title">Manual tracker</h2>
           <p className="youtube-tracker-intro">Use the player controls to follow along and record your reps or hold time here.</p>
 
@@ -215,7 +222,14 @@ export function YouTubeWorkout({ initialUrl = '', onDownload, onExit, onComplete
 
           <button className="button button-complete" type="button" disabled={!parsed} onClick={completeWorkout}>Finish &amp; save session</button>
           <p className="youtube-local-note">Your manual counts and session report are saved on this device.</p>
-        </section>
+        </section> : local && <section className="youtube-tracker panel" aria-labelledby="youtube-steps-title">
+          <h2 id="youtube-steps-title">02 / From link to workout</h2>
+          <ol className="youtube-steps">
+            <li><span aria-hidden="true">01</span><div><strong>Download</strong><p>Get a copy of the video on this device.</p></div></li>
+            <li><span aria-hidden="true">02</span><div><strong>Review</strong><p>Check the detected exercises and set your rep targets.</p></div></li>
+            <li><span aria-hidden="true">03</span><div><strong>Adaptive training</strong><p>Enable your camera for pace-aware video playback.</p></div></li>
+          </ol>
+        </section>}
       </div>
     </section>
   )

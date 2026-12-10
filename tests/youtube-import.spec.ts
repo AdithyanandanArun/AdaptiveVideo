@@ -158,6 +158,17 @@ test('a non-YouTube link is rejected before any import request or analysis', asy
   await expect(page.getByRole('heading', { name: 'Workout analyzer' })).toHaveCount(0)
 })
 
+test('pressing Enter downloads and analyzes by default on localhost', async ({ page }) => {
+  const calls = await mockYouTubeImport(page, route => refuseDownload(route, 'Import request received.'))
+  await openYouTubeWorkout(page)
+  await linkField(page).fill(WATCH_URL)
+  await linkField(page).press('Enter')
+
+  await expect(page.getByRole('alert')).toContainText('Import request received.')
+  expect(calls.map(call => call.body)).toEqual([{ url: WATCH_URL }])
+  await expect(page.getByRole('button', { name: 'Load video', exact: true })).toBeVisible()
+})
+
 test('a refused download keeps the link and retry completes one analysis', async ({ page }) => {
   test.setTimeout(180_000)
   const refusal = 'YouTube would not release this clip. Try again in a moment.'

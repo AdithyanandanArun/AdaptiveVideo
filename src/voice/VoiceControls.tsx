@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { voicePhrases, type VoiceCommand } from './commands'
 import { browserRecognizer, createVoiceListener, type VoiceListener, type VoiceState } from './recognizer'
+import './voice.css'
 
 const privacyNote = 'Off by default. While on, your browser listens through the microphone. Browser speech recognition may send that audio to the browser vendor’s speech service, which can depend on an external service. AdaptiveVideo itself does not record, store, or upload audio. Manual controls stay available.'
 
@@ -36,7 +37,7 @@ export function VoiceControls({ onCommand }: { onCommand: (command: VoiceCommand
 
   return (
     <section className="voice-controls panel" aria-labelledby="voice-controls-title">
-      <h2 id="voice-controls-title">Voice commands</h2>
+      <div className="voice-heading"><span className="voice-indicator" aria-hidden="true"><span /></span><div><span className="voice-kicker">HANDS FREE</span><h2 id="voice-controls-title">Voice commands</h2></div></div>
       <p className="privacy-note" id="voice-privacy">{privacyNote}</p>
       <button
         type="button"
@@ -48,8 +49,8 @@ export function VoiceControls({ onCommand }: { onCommand: (command: VoiceCommand
       >
         {on ? 'Turn off voice commands' : 'Turn on voice commands'}
       </button>
-      <p id="voice-phrases">Say: {phrases}.</p>
-      <p id="voice-status" role="status" aria-live="polite">{state.message}</p>
+      <p className="voice-phrase"><span>AVAILABLE COMMANDS</span><span id="voice-phrases">Say: {phrases}.</span></p>
+      <p className={`voice-status voice-status-${state.status}`} id="voice-status" role="status" aria-live="polite"><span aria-hidden="true" />{state.message}</p>
     </section>
   )
 }

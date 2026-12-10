@@ -1,19 +1,8 @@
 import type { Exercise, Landmark, Movement, PoseFrame, Repetition } from '../types'
+import { extractFrameFeatures } from '../analysis/features'
+import { motionThresholds } from './thresholds'
 
-// Thresholds are normalized: depth 0 = rest position, 1 = full range of the exercise.
-export const motionThresholds = {
-  visibility: 0.5, // per landmark, required for any joint that feeds a measurement
-  enter: 0.15, // depth that starts a repetition (hysteresis upper edge)
-  exit: 0.08, // depth that completes a repetition (hysteresis lower edge)
-  valid: 0.5, // minimum peak depth for a repetition to count
-  reverse: 0.1, // drop from the peak that confirms the turnaround
-  minRepSeconds: 0.35,
-  minPhaseSeconds: 0.1,
-  maxRepSeconds: 10,
-  graceSeconds: 0.5, // tracking loss tolerated before an incomplete repetition is discarded
-  plankHipDegrees: 160,
-  plankHorizontalSin: 0.5, // shoulder-to-ankle slope allowed for a horizontal body
-} as const
+export { motionThresholds } from './thresholds'
 
 export interface MovementTracker {
   update(frame: PoseFrame): Movement
@@ -49,6 +38,9 @@ interface Point {
 interface Reading {
   depth: number
   confidence: number
+  matching?: boolean
+  neutral?: boolean
+  confirmed?: boolean
 }
 
 // Pose coordinates are normalized by width and height; scaling x by the aspect ratio makes
@@ -59,7 +51,7 @@ function usableAspect(aspect: number): number {
 
 function point(lm: Landmark[], index: number, aspect: number): Point | null {
   const l = lm[index]
-  if (!l || !(l.visibility >= motionThresholds.visibility)) return null
+  if (!l || !(l.visibility >= motionThresholds.visibility) || !Number.isFinite(l.x) || !Number.isFinite(l.y)) return null
   return { x: l.x * aspect, y: l.y, v: l.visibility }
 }
 
@@ -190,7 +182,7 @@ function createHoldTracker(): MovementTracker {
   }
 }
 
-function createRepTracker(read: DepthReader): MovementTracker {
+function createRepTracker(read: (frame: PoseFrame) => Reading | null, neutralSeconds = 0): MovementTracker {
   const t = motionThresholds
   let reps = 0
   let lastRep: Repetition | undefined
@@ -200,15 +192,19 @@ function createRepTracker(read: DepthReader): MovementTracker {
   let peak = 0
   let lastSeen = -Infinity
   let armed = false
+  let confirmed = false
+  let neutralSince: number | null = null
 
   const abandon = () => {
     stage = 'idle'
     armed = false
+    neutralSince = null
   }
 
   const finish = (time: number) => {
     const counted =
       peak >= t.valid &&
+      confirmed &&
       bottom - start >= t.minPhaseSeconds &&
       time - bottom >= t.minPhaseSeconds &&
       time - start >= t.minRepSeconds
@@ -225,13 +221,14 @@ function createRepTracker(read: DepthReader): MovementTracker {
   const phaseOf = (depth: number) => {
     const reference = Math.max(peak, t.valid)
     const k = Math.min(1, Math.max(0, (depth - t.enter) / (reference - t.enter)))
-    return depth >= peak ? 0.5 * k : 1 - 0.5 * k
+    return stage === 'up' ? 1 - 0.5 * k : depth < peak ? lastPhase : 0.5 * k
   }
+  let lastPhase = 0
 
   return {
     update(frame) {
       const time = frame.time
-      const reading = read(frame.landmarks ?? [], usableAspect(frame.aspectRatio))
+      const reading = read(frame)
 
       if (!reading) {
         if (time - lastSeen > t.graceSeconds) abandon()
@@ -243,16 +240,30 @@ function createRepTracker(read: DepthReader): MovementTracker {
       }
       lastSeen = time
 
+      if (reading.matching === false) {
+        abandon()
+        return { tracked: true, confidence: reading.confidence, matching: false, reps, phase: null, lastRep, hold: false }
+      }
+
       const depth = Math.min(1, Math.max(0, reading.depth))
+      const neutral = depth <= t.exit && reading.neutral !== false
       if (stage === 'idle') {
         // Require a neutral pose before starting a rep after startup, reset, or loss.
-        if (depth <= t.exit) armed = true
+        if (neutral) {
+          neutralSince ??= time
+          if (time - neutralSince >= neutralSeconds) armed = true
+        } else {
+          neutralSince = null
+        }
         if (armed && depth > t.enter) {
           stage = 'down'
           start = bottom = time
           peak = depth
+          lastPhase = 0
+          confirmed = reading.confirmed !== false
         }
       } else {
+        confirmed ||= reading.confirmed !== false
         if (depth > peak) {
           peak = depth
           bottom = time
@@ -260,14 +271,16 @@ function createRepTracker(read: DepthReader): MovementTracker {
         } else if (stage === 'down' && depth <= peak - t.reverse) {
           stage = 'up'
         }
-        if (depth <= t.exit) finish(time)
+        if (neutral) finish(time)
       }
 
+      if (stage !== 'idle') lastPhase = Math.max(lastPhase, phaseOf(depth))
       return {
         tracked: true,
         confidence: reading.confidence,
+        ...(stage !== 'idle' && !confirmed && peak >= t.valid ? { matching: false } : {}),
         reps,
-        phase: stage === 'idle' ? null : phaseOf(depth),
+        phase: stage === 'idle' || !confirmed ? null : lastPhase,
         lastRep,
         hold: false,
       }
@@ -283,5 +296,100 @@ function createRepTracker(read: DepthReader): MovementTracker {
 }
 
 export function createMovementTracker(exercise: Exercise): MovementTracker {
-  return exercise === 'plank' ? createHoldTracker() : createRepTracker(readers[exercise])
+  return exercise === 'plank' ? createHoldTracker() : createRepTracker(frame =>
+    readers[exercise](frame.landmarks ?? [], usableAspect(frame.aspectRatio)),
+  )
+}
+
+/** Live pose matching adds exercise context before allowing a repetition or phase to drive the instructor. */
+export function createWorkoutMovementTracker(exercise: Exercise): MovementTracker {
+  if (exercise === 'plank') {
+    let previous: { time: number; depth: number } | undefined
+    let stableSince = 0
+    return {
+      update(frame) {
+        const feature = extractFrameFeatures(frame)
+        const { torsoAngle, proneAngle, bodyAlignment, shoulderDepth, avgKneeAngle } = feature
+        const tracked = torsoAngle !== null && shoulderDepth !== null && avgKneeAngle !== null
+        const aligned = tracked && (proneAngle ?? 90) <= 26 &&
+          (bodyAlignment ?? 0.16) <= 0.25 && avgKneeAngle >= 143 && shoulderDepth <= -0.035
+        if (!aligned || !previous || frame.time - previous.time > motionThresholds.graceSeconds ||
+          Math.abs(shoulderDepth - previous.depth) > feature.bodyScale * 0.10) stableSince = frame.time
+        previous = aligned ? { time: frame.time, depth: shoulderDepth } : undefined
+        return { tracked, confidence: feature.visibility, reps: 0, phase: null,
+          matching: aligned, hold: aligned && frame.time - stableSince >= 0.4 }
+      },
+      reset() {
+        previous = undefined
+      },
+    }
+  }
+
+  return createRepTracker(frame => {
+    const features = extractFrameFeatures(frame)
+    if (!features.usable || features.torsoAngle === null) return null
+    const confidence = features.visibility
+    const { torsoAngle, proneAngle, avgKneeAngle, minKneeAngle, kneeAsymmetry } = features
+    const split = (features.staggerRatio ?? 0) >= 0.55 ||
+      (features.legDepthStagger ?? 0) >= 0.65 || (features.kneeYDiff ?? 0) >= 0.30
+    const upright = torsoAngle >= 35
+
+    if (exercise === 'squat' || exercise === 'lunge') {
+      const knee = exercise === 'squat' ? avgKneeAngle : minKneeAngle
+      if (knee === null) return null
+      const range = exercise === 'squat' ? SQUAT_KNEE : LUNGE_KNEE
+      const kneeDepth = progress(knee, range.rest, range.full)
+      // At the front view, estimated knee depth can remain bent even at a
+      // fully upright top. Visible hip travel confirms whether the squat is down.
+      const thighHeight = features.kneeYRelativeToHip
+      const depth = exercise === 'squat' && features.legDepthStagger !== null && thighHeight !== null
+        ? Math.min(kneeDepth, progress(thighHeight, 0.94, 0.36))
+        : kneeDepth
+      // Neutral standing is a valid start for both exercises. At depth, a lunge
+      // needs a split stance, while a clearly split and asymmetric bend is not a squat.
+      const supported = (features.ankleHeightDifference ?? 0) < 0.6
+      const wrongSquat = exercise === 'squat' && split && (kneeAsymmetry ?? 0) >= 20
+      const matching = upright && (depth < 0.35 || (supported && !wrongSquat))
+      return { depth, confidence, matching, confirmed: exercise === 'squat' || (split && depth >= 0.35) }
+    }
+
+    const landmarks = frame.landmarks ?? []
+    const aspect = usableAspect(frame.aspectRatio)
+    if (exercise === 'pushup') {
+      const prone = torsoAngle < 36 || (torsoAngle < 55 && (proneAngle ?? 90) < 26)
+      const shoulderDepth = features.shoulderDepth
+      if (shoulderDepth === null) return null
+      const forearms = ELBOW_SIDES.flatMap(([s, e, w]) => {
+        const elbow = features.points[e]
+        const wrist = features.points[w]
+        if (!features.points[s] || !elbow || !wrist) return []
+        const length = Math.hypot(elbow.x - wrist.x, elbow.y - wrist.y)
+        return length >= 0.04 ? [length] : []
+      })
+      // In angled views, the elbow angle can be wrong even at full extension.
+      // Shoulder clearance above the planted wrist still tracks the whole press.
+      const depth = forearms.length
+        ? progress(-shoulderDepth / mean(forearms), 1.85, 1.05)
+        : features.avgElbowAngle === null ? null
+          : progress(features.avgElbowAngle, PUSHUP_ELBOW.rest, PUSHUP_ELBOW.full)
+      return depth === null ? null : { depth, confidence, matching: prone && shoulderDepth <= 0.08 }
+    }
+
+    const arms = sideAngles(landmarks, aspect, RAISE_SIDES)
+    const leftHip = point(landmarks, 23, aspect)
+    const rightHip = point(landmarks, 24, aspect)
+    const leftAnkle = point(landmarks, 27, aspect)
+    const rightAnkle = point(landmarks, 28, aspect)
+    if (arms?.angles.length !== 2 || !leftHip || !rightHip || !leftAnkle || !rightAnkle || avgKneeAngle === null) return null
+    const hipWidth = Math.abs(leftHip.x - rightHip.x)
+    if (hipWidth < 1e-6) return null
+    const legs = progress(Math.abs(leftAnkle.x - rightAnkle.x) / hipWidth, JACK_LEG_RATIO.rest, JACK_LEG_RATIO.full)
+    const bothArms = progress(Math.min(...arms.angles), JACK_ARM_ANGLE.rest, JACK_ARM_ANGLE.full)
+    return {
+      depth: Math.min(legs, bothArms),
+      confidence: Math.min(arms.confidence, leftHip.v, rightHip.v, leftAnkle.v, rightAnkle.v),
+      matching: torsoAngle >= 53 && avgKneeAngle >= 130,
+      neutral: legs <= 0.18 && Math.max(...arms.angles) <= 50,
+    }
+  }, exercise === 'pushup' ? 0.32 : 0)
 }

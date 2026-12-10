@@ -1,5 +1,5 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Activity, ArrowLeft, CircleAlert, History, LayoutGrid, LibraryBig, Upload, X } from 'lucide-react'
+import { Activity, ArrowLeft, CircleAlert, History, LayoutGrid, LibraryBig, ShieldCheck, Upload, X } from './ui/ink-icons'
 import { analyzeVideo, validateProgram } from './analysis'
 import { Dashboard, PrivacyNote, RecentSessions, WorkoutLibrary } from './Dashboard'
 import { asset, demoProgram, demoVideo } from './demo'
@@ -14,6 +14,11 @@ import { cameraTokenFromHash } from './pairing/protocol'
 import { personalizeProgram, readPreferences, storePreferences, type WorkoutPreferences } from './personalize'
 import { ProgressOverview } from './progress'
 import { buildYouTubeWatchUrl, type YouTubeVideoLink } from './youtube/links'
+import { PaperTexture } from './ui/PaperTexture'
+import { ProgressRing } from './ui/ProgressRing'
+import { InkButton } from './ui/InkButton'
+import { ThemeToggle } from './ui/ThemeToggle'
+import { InkPlate } from './ui/InkPlate'
 const YouTubeWorkout = lazy(() => import('./youtube').then(module => ({ default: module.YouTubeWorkout })))
 
 type Page = 'home' | 'library' | 'history' | 'review' | 'studio' | 'report' | 'youtube'
@@ -65,7 +70,13 @@ export default function App() {
     window.addEventListener('hashchange', update)
     return () => window.removeEventListener('hashchange', update)
   }, [])
-  return cameraToken ? <PairingCamera key={cameraToken} token={cameraToken} /> : <WorkoutApp />
+  return <>
+    <PaperTexture />
+    {cameraToken ? <>
+      <PairingCamera key={cameraToken} token={cameraToken} />
+      <div className="companion-appearance"><ThemeToggle /></div>
+    </> : <WorkoutApp />}
+  </>
 }
 
 function WorkoutApp() {
@@ -200,13 +211,28 @@ function WorkoutApp() {
           throw new Error(typeof failure?.error === 'string' ? failure.error
             : 'YouTube downloads need the local AdaptiveVideo server. Open the app with npm run dev or import an MP4.')
         }
-        file = new File([await response.blob()], `YouTube - ${input.videoId}.mp4`, { type: 'video/mp4' })
+        const total = Number(response.headers.get('Content-Length'))
+        let received = 0
+        let percentReported = 0
+        const download = response.body && total > 0
+          ? new Response(response.body.pipeThrough(new TransformStream<Uint8Array, Uint8Array>({
+              transform(chunk, stream) {
+                received += chunk.byteLength
+                const percent = Math.min(100, Math.floor(received / total * 100))
+                if (!controller.signal.aborted && percent > percentReported) {
+                  percentReported = percent
+                  setBusy({ title: 'Downloading from YouTube', progress: percent / 100 })
+                }
+                stream.enqueue(chunk)
+              },
+            })))
+          : response
+        file = new File([await download.blob()], `YouTube - ${input.videoId}.mp4`, { type: 'video/mp4' })
         controller.signal.throwIfAborted()
         setBusy({ title: 'Analyzing your video', progress: 0 })
       }
       url = URL.createObjectURL(file)
       const title = file.name.replace(/\.[^.]+$/, '').trim() || 'Imported workout'
-      const duration = await videoDuration(url, controller.signal)
       let next: Program
       try {
         next = await analyzeVideo({
@@ -217,6 +243,8 @@ function WorkoutApp() {
         })
       } catch (analysisError) {
         if (controller.signal.aborted) return
+        const duration = await videoDuration(url, controller.signal)
+        controller.signal.throwIfAborted()
         setNotice(`Automatic analysis could not finish. ${message(analysisError, '')} Label the segment to continue.`)
         next = {
           title, duration,
@@ -224,6 +252,9 @@ function WorkoutApp() {
         }
       }
       if (controller.signal.aborted) return
+      if (!next.segments.some(segment => segment.kind === 'exercise')) {
+        setNotice(previous => previous || 'No supported exercise was recognized. Pick the exercise for this clip in the timeline, or try a shorter clip with the instructor in view.')
+      }
       workout.reset()
       replaceSource(file)
       setProgram(next)
@@ -341,24 +372,19 @@ function WorkoutApp() {
   }} />
 
   return (
-    <>
+    <div className="app-sheet" data-page={page}>
       <a className="skip-link" href="#main">Skip to content</a>
       <header className="app-header">
         <div className="shell app-header-inner">
           <button className="brand" type="button" onClick={() => go('home')} aria-label="AdaptiveVideo dashboard">
-            <img src={asset('icon-192.png')} alt="" width={36} height={36} />
-            <span>Adaptive<span>Video</span></span>
+            <InkPlate registered><Activity size={21} strokeWidth={2} /></InkPlate>
+            <span className="brand-label"><strong>AdaptiveVideo</strong><small>Workout log</small></span>
           </button>
-          <nav className="app-nav" aria-label="Main navigation">
-            {navigation.map(({ id, label, Icon }) => (
-              <button key={id} onClick={() => go(id)} aria-current={page === id ? 'page' : undefined}>
-                <Icon size={17} aria-hidden="true" />{label}
-              </button>
-            ))}
-          </nav>
-          {page === 'studio'
-            ? <button className="button button-quiet header-action" onClick={() => go('home')}><ArrowLeft aria-hidden="true" size={16} /> Exit studio</button>
-            : <button className="button button-primary header-action" onClick={chooseFile}><Upload size={16} aria-hidden="true" /> Import video</button>}
+          <div className="masthead-actions">
+            {page === 'studio'
+              ? <><ThemeToggle /><InkButton className="header-action" aria-label="Exit studio" onClick={() => go('home')}><ArrowLeft aria-hidden="true" size={17} /><span>Exit studio</span></InkButton></>
+              : <InkButton className="header-action" aria-label="Import video" onClick={chooseFile}><Upload size={17} aria-hidden="true" /><span>Import video</span></InkButton>}
+          </div>
         </div>
       </header>
       <input ref={fileInput} type="file" accept="video/*,.mp4" className="visually-hidden" tabIndex={-1}
@@ -402,21 +428,41 @@ function WorkoutApp() {
         {page === 'report' && currentReport && <Report report={currentReport} onHome={() => go('home')} onReplay={replay} />}
       </main>
 
+      <footer className="shell app-footer">
+        <span><ShieldCheck size={17} aria-hidden="true" /> On-device pose analysis</span>
+        <span className="footer-wordmark">AdaptiveVideo</span>
+      </footer>
+
+      {page !== 'studio' && <div className="dock-rail">
+        <nav className="app-nav" aria-label="Main navigation">
+          {navigation.map(({ id, label, Icon }) => (
+            <button type="button" className="dock-entry" key={id} onClick={() => go(id)}
+              aria-current={page === id ? 'page' : undefined}>
+              <InkPlate><Icon size={19} /></InkPlate><span>{label}</span>
+            </button>
+          ))}
+          <ThemeToggle dock />
+        </nav>
+      </div>}
+
       {busy && <AppDialog title={busy.title} onCancel={cancelLoading}>
-        <progress max={1} value={busy.progress || undefined} aria-label="Video processing progress" />
+        <div className="processing-meter">
+          <ProgressRing value={busy.progress || undefined} label="Video processing progress" />
+          <span aria-hidden="true">{busy.progress ? `${Math.round(busy.progress * 100)}%` : 'Preparing…'}</span>
+        </div>
         <p>{busy.title === 'Downloading from YouTube' ? 'Downloading a copy for analysis on this computer.' : 'Processing runs on this device. Longer videos can take a moment.'}</p>
-        <button className="button button-quiet" onClick={cancelLoading}>Cancel</button>
+        <InkButton onClick={cancelLoading}>Cancel</InkButton>
       </AppDialog>}
       {confirm && <AppDialog title={confirm.title} onCancel={() => setConfirm(undefined)}>
         <div className="dialog-actions">
-          <button className="button button-quiet" onClick={() => setConfirm(undefined)}>Cancel</button>
-          <button className="button button-primary" onClick={() => {
+          <InkButton onClick={() => setConfirm(undefined)}>Cancel</InkButton>
+          <InkButton variant="primary" onClick={() => {
             setConfirm(undefined)
             void confirm.run().catch(() => setError('Local data could not be removed.'))
-          }}>Confirm</button>
+          }}>Confirm</InkButton>
         </div>
       </AppDialog>}
-    </>
+    </div>
   )
 }
 
@@ -433,6 +479,8 @@ function AppDialog({ title, children, onCancel }: {
   }, [])
   return <dialog ref={dialog} className="app-dialog" aria-labelledby="dialog-title"
     onCancel={event => { event.preventDefault(); onCancel() }}>
+    <InkButton className="icon-button app-dialog-close" aria-label="Close dialog"
+      onClick={onCancel}><X size={17} aria-hidden="true" /></InkButton>
     <h2 id="dialog-title">{title}</h2>
     {children}
   </dialog>

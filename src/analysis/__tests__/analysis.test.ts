@@ -12,6 +12,7 @@ import {
   validateProgram,
 } from '../index'
 import type { Landmark, PoseFrame, Program } from '../../types'
+import { normalizeVideoOrientation } from '../features'
 
 function lm(x: number, y: number, z = 0, visibility = 0.95): Landmark {
   return { x, y, z, visibility }
@@ -247,6 +248,49 @@ describe('analysis features and classification', () => {
     expect(feat.torsoAngle!).toBeGreaterThan(45)
   })
 
+  it('does not use front-view depth knee angles when the shoulders show a turned pose', () => {
+    const sideView = buildPose(0, {
+      11: lm(0.539, 0.235, -0.224),
+      12: lm(0.468, 0.239, -0.002),
+      13: lm(0.53, 0.34, -0.18),
+      14: lm(0.47, 0.34, 0.02),
+      15: lm(0.53, 0.43, -0.12),
+      16: lm(0.47, 0.43, 0.04),
+      23: lm(0.527, 0.464, -0.073),
+      24: lm(0.484, 0.467, 0.073),
+      25: lm(0.544, 0.670, -0.115),
+      26: lm(0.460, 0.654, 0.032),
+      27: lm(0.571, 0.866, -0.035),
+      28: lm(0.458, 0.839, 0.159),
+    }, 16 / 9)
+
+    const features = extractFrameFeatures(sideView)
+    expect(features.leftKneeAngle).toBeGreaterThan(130)
+    expect(features.rightKneeAngle).toBeGreaterThan(85)
+  })
+
+  it.each([true, false])('normalizes a full workout clip encoded sideways before classifying it (clockwise=%s)', clockwise => {
+    const upright = sampleOscillation(0, 9, 0.125, 3, (time, depth) =>
+      makeSquatFrame(time, depth, 16 / 9),
+    )
+    const sideways = upright.map(frame => ({
+      ...frame,
+      aspectRatio: 9 / 16,
+      landmarks: frame.landmarks.map(point => ({
+        ...point,
+        x: clockwise ? 1 - point.y : point.y,
+        y: clockwise ? point.x : 1 - point.x,
+      })),
+    }))
+
+    const normalized = normalizeVideoOrientation(sideways)
+    expect(normalized[0].aspectRatio).toBe(16 / 9)
+    const program = groupFramesToProgram(sideways, { duration: 9 })
+    expect(program.segments.filter(segment => segment.kind === 'exercise')).toMatchObject([
+      { exercise: 'squat', target: 3 },
+    ])
+  })
+
   it('classifies the 3 primary exercises accurately across rolling windows', () => {
     const squatFrames = sampleOscillation(0, 6, 0.125, 2, (t, d) => makeSquatFrame(t, d))
     const pushupFrames = sampleOscillation(0, 6, 0.125, 2, (t, d) => makePushupFrame(t, d))
@@ -329,6 +373,17 @@ describe('analysis features and classification', () => {
 
     const program = groupFramesToProgram(frames, { duration: 6 })
     expect(program.segments.filter(s => s.kind === 'exercise')).toMatchObject([{ exercise: 'lunge', target: 2 }])
+  })
+
+  it('does not turn standing knee lifts into lunges or squats', () => {
+    const frames = sampleOscillation(0, 8, 0.125, 4, (time, lift) => {
+      const pose = makeRestFrame(time, 1)
+      pose.landmarks[25] = lm(0.51 + 0.14 * lift, 0.66 - 0.20 * lift)
+      pose.landmarks[27] = lm(0.48 + 0.07 * lift, 0.87 - 0.24 * lift)
+      return pose
+    })
+
+    expect(groupFramesToProgram(frames, { duration: 8 }).segments.some(segment => segment.kind === 'exercise')).toBe(false)
   })
 
   it('recognizes push-ups filmed from the end of the mat', () => {

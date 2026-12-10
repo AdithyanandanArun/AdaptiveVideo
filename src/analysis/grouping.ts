@@ -1,7 +1,8 @@
 import type { Exercise, PoseFrame, Program, Repetition, Segment, SegmentKind } from '../types'
 import { classifyTimelineFeatures, type FrameClassification } from './classifier'
 import {
-  extractTimelineFeatures,
+  extractTimelineFeaturesFromNormalized,
+  normalizeVideoOrientation,
   smoothTimelineFeatures,
   type FrameFeatures,
 } from './features'
@@ -141,13 +142,20 @@ function debounceRuns(runs: Run[], labels: FrameClassification[]): Run[] {
         continue
       }
 
-      // Absorb short flicker (< 0.65s) sandwiched between identical segments
+      // Absorb a short classification flicker between matching active bouts.
+      // Rolling pose windows can briefly switch to unknown or a neighboring
+      // strength label near rep transitions; splitting there hides a complete
+      // cycle from the repetition segmenter.
+      const flickerLimit = prev?.kind === 'exercise' && prev.exercise === 'lunge' ? 2.5 : 1.6
       if (
         prev &&
         upcoming &&
-        dur < 0.65 &&
         sameLabel(prev, upcoming) &&
-        !sameLabel(prev, run)
+        !sameLabel(prev, run) &&
+        (
+          dur < 0.65 ||
+          (prev.kind === 'exercise' && run.kind === 'unknown' && dur < flickerLimit && run.usableRatio >= 0.65)
+        )
       ) {
         const mergedPrev = mergeRunPair(prev, {
           ...run,
@@ -248,7 +256,7 @@ interface Candidate {
  * top of a slow squat or push-up reads as rest and would split a set into one-rep pieces.
  * Real rests between sets are usually much longer.
  */
-const MAX_INTRASET_GAP_SEC = 8
+const MAX_INTRASET_GAP_SEC = 5
 
 function joinSets(candidates: Candidate[]): Candidate[] {
   const out: Candidate[] = []
@@ -261,7 +269,10 @@ function joinSets(candidates: Candidate[]): Candidate[] {
         j--
       }
       const set = out[j]
-      const maxGap = cand.exercise === 'plank' ? 0.65 : MAX_INTRASET_GAP_SEC
+      // A sustained rest between two complete sets is distinct from pausing
+      // at the top of a slow single rep.
+      const separateSets = (set?.reps.length ?? 0) >= 2 && cand.reps.length >= 2
+      const maxGap = cand.exercise === 'plank' ? 0.65 : separateSets ? 2 : MAX_INTRASET_GAP_SEC
       if (set && j < out.length - 1 && set.kind === 'exercise' && set.exercise === cand.exercise && gap <= maxGap) {
         const activeA = set.end - set.start
         const activeB = cand.end - cand.start
@@ -337,18 +348,19 @@ export function groupFramesToProgram(
     }
   }
 
+  const analysisFrames = normalizeVideoOrientation(dedupedFrames)
   const features: FrameFeatures[] = smoothTimelineFeatures(
-    extractTimelineFeatures(dedupedFrames),
+    extractTimelineFeaturesFromNormalized(analysisFrames),
     1,
   )
   const labels = classifyTimelineFeatures(features)
 
-  const initialRuns = buildInitialRuns(dedupedFrames, labels, duration)
+  const initialRuns = buildInitialRuns(analysisFrames, labels, duration)
   const runs = debounceRuns(initialRuns, labels)
 
   // Convert runs into candidate segments with rep segmentation
   const rawCandidates: Candidate[] = runs.map((run, idx) => {
-    const segFrames = dedupedFrames.slice(run.startIdx, run.endIdx + 1)
+    const segFrames = analysisFrames.slice(run.startIdx, run.endIdx + 1)
     const segFeatures = features.slice(run.startIdx, run.endIdx + 1)
     const dur = run.end - run.start
     const hasPrev = idx > 0

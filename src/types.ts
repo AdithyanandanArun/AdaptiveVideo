@@ -48,6 +48,7 @@ export interface Program {
 
 export interface Movement {
   tracked: boolean
+  matching?: boolean
   confidence: number
   reps: number
   phase: number | null
