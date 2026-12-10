@@ -14,6 +14,7 @@ npm run dev
 Open the URL printed by Vite. Camera access requires localhost or HTTPS. To try the app on a phone, serve the production build over HTTPS.
 
 ```sh
+npm run lint
 npm test
 npm run build
 npx playwright install chromium

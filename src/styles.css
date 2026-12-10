@@ -97,7 +97,8 @@ button { cursor: pointer; }
 button:disabled { cursor: not-allowed; opacity: .54; }
 button, input, select, textarea { font: inherit; }
 :focus-visible { outline: 2px solid var(--focus); outline-offset: 3px; }
-main:focus { outline: none; }
+/* Page changes move focus to the main landmark; keep that move visible to keyboard users. */
+main:focus-visible { outline-offset: 4px; }
 a { color: var(--link); text-underline-offset: 3px; }
 h1, h2, h3, p { margin: 0; }
 h1, h2, h3 { font-family: var(--display); line-height: 1.04; font-weight: 700; }

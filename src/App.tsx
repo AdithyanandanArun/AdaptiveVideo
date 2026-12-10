@@ -95,6 +95,7 @@ function WorkoutApp() {
   const [confirm, setConfirm] = useState<{ title: string; run: () => Promise<void> }>()
   const fileInput = useRef<HTMLInputElement>(null)
   const main = useRef<HTMLElement>(null)
+  const previousPage = useRef(page)
   const currentUrl = useRef('')
   const loading = useRef<AbortController | null>(null)
   const autoDemo = useRef(false)
@@ -109,6 +110,7 @@ function WorkoutApp() {
   }, [])
 
   useEffect(() => {
+    // oxlint-disable-next-line react/set-state-in-effect -- refresh reads IndexedDB before updating state.
     void refresh().catch(() => setError('Saved workouts could not be loaded from this browser.'))
   }, [refresh])
 
@@ -118,10 +120,9 @@ function WorkoutApp() {
   }, [])
 
   useEffect(() => {
-    const old = document.activeElement
-    if (old instanceof HTMLElement && old !== document.body) {
-      main.current?.focus({ preventScroll: true })
-    }
+    if (previousPage.current === page) return
+    previousPage.current = page
+    main.current?.focus({ preventScroll: true })
     window.scrollTo(0, 0)
   }, [page])
 

@@ -199,7 +199,7 @@ export function ProgressOverview({ reports, now }: ProgressOverviewProps) {
                         .filter(Boolean)
                         .join(' ')
                       return (
-                        <td key={day.dayKey} className={classes} title={dayDescription(day)}>
+                        <td key={day.dayKey} className={classes} title={dayDescription(day)} aria-current={day.isToday ? 'date' : undefined}>
                           <span className="calendar-day-num" aria-hidden="true">{day.dayNumber}</span>
                           {day.sessions > 0 && (
                             <span className="calendar-day-count" aria-hidden="true">

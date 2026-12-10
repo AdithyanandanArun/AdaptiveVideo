@@ -634,20 +634,14 @@ describe('analyzeVideo', () => {
     failSeekAt?: number[]
     errorOnLoad?: boolean
   }) {
-    const listeners = new Map<string, Set<EventListener>>()
+    const events = new EventTarget()
     let currentTime = 0
     let src = ''
     let readyState = 0
     let videoWidth = 0
     let videoHeight = 0
 
-    const emit = (type: string) => {
-      const set = listeners.get(type)
-      if (!set) return
-      for (const fn of [...set]) {
-        fn(new Event(type))
-      }
-    }
+    const emit = (type: string) => events.dispatchEvent(new Event(type))
 
     const video = {
       muted: false,
@@ -699,13 +693,8 @@ describe('analyzeVideo', () => {
           readyState = 0
         }
       }),
-      addEventListener: vi.fn((type: string, fn: EventListener) => {
-        if (!listeners.has(type)) listeners.set(type, new Set())
-        listeners.get(type)!.add(fn)
-      }),
-      removeEventListener: vi.fn((type: string, fn: EventListener) => {
-        listeners.get(type)?.delete(fn)
-      }),
+      addEventListener: events.addEventListener.bind(events),
+      removeEventListener: events.removeEventListener.bind(events),
     }
 
     vi.stubGlobal('document', {

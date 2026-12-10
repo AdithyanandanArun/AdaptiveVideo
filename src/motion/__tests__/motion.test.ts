@@ -258,7 +258,7 @@ describe('Motion Tracking', () => {
     })
 
     it('ignores an occluded far leg with garbage coordinates', () => {
-      const frames = squatProfile(90).map((k, i) => {
+      const frames = squatProfile(90).map(k => {
         const near = squatLeg(k, 0.5)
         const garbage: Record<number, P> = { 24: { x: 0.99, y: 0.99 }, 26: { x: 0.01, y: 0.01 }, 28: { x: 0.9, y: 0.01 } }
         return frameAt({ ...near, ...garbage }, 0, ASPECT, [24, 26, 28])
