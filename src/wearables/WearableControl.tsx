@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { Bluetooth, BluetoothConnected, HeartPulse, Unplug } from 'lucide-react'
+import { Bluetooth, BluetoothConnected, HeartPulse, Unplug } from '../ui/ink-icons'
 import { decodeHeartRateMeasurement, type HeartRateMeasurement } from './heart-rate'
 import './wearables.css'
 

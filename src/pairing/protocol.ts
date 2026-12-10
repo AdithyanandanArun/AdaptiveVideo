@@ -98,6 +98,10 @@ export function parseMovement(value: unknown): Movement | null {
     phase = parsed
   }
   const movement: Movement = { tracked, confidence, reps, phase, hold }
+  if (value.matching !== undefined) {
+    if (typeof value.matching !== 'boolean') return null
+    movement.matching = value.matching
+  }
   if (value.lastRep !== undefined) {
     const lastRep = parseRepetition(value.lastRep)
     if (!lastRep) return null

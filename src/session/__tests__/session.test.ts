@@ -227,6 +227,7 @@ describe('Session', () => {
   it('seeks over an edited gap instead of treating it as the next exercise', () => {
     const session = createSession({ ...workout, segments: [workout.segments[0], workout.segments[2]] },
       { mode: 'manual', adaptive: false, now: base })
+    session.dispatch({ type: 'tick', now: base + 50, videoTime: 0 })
     session.dispatch({ type: 'count', now: base + 100 })
     session.dispatch({ type: 'count', now: base + 200 })
     expect(session.dispatch({ type: 'tick', now: base + 1000, videoTime: 3.1 })).toMatchObject({
@@ -234,6 +235,23 @@ describe('Session', () => {
     })
   })
 
+  it('pauses on a failed seek and retries the same segment on resume', () => {
+    const session = createSession(workout, { mode: 'camera', adaptive: true, now: base })
+    session.dispatch({ type: 'skip', now: base })
+    const failed = session.dispatch({ type: 'tick', now: base + 1100, videoTime: 9 })
+    expect(failed).toMatchObject({ index: 1, status: 'paused', playing: false, seekId: 2 })
+    expect(session.dispatch({ type: 'resume', now: base + 1200 })).toMatchObject({ index: 1, seekTo: 6, seekId: 3 })
+  })
+
+  it('waits at a boundary for the matching exercise without counting the wrong movement', () => {
+    const session = createSession(workout, { mode: 'camera', adaptive: true, now: base })
+    session.dispatch({ type: 'tick', now: base + 100, videoTime: 0.1, movement: mv(0) })
+    const waiting = session.dispatch({ type: 'tick', now: base + 3000, videoTime: 3.05,
+      movement: mv(1, { matching: false, phase: 0.9 }) })
+    expect(waiting).toMatchObject({ count: 0, playing: false, message: 'Match the instructor’s exercise' })
+    expect(session.dispatch({ type: 'tick', now: base + 4000, videoTime: 3.05, movement: mv(2) }))
+      .toMatchObject({ count: 1, playing: true })
+  })
   it('skips and goes back with seeks, and ignores stale video times right after a seek', () => {
     const session = createSession(workout, { mode: 'camera', adaptive: false, now: base })
     let s = session.dispatch({ type: 'skip', now: base })

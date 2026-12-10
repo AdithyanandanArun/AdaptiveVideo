@@ -1,8 +1,9 @@
 import { useRef, useState } from 'react'
-import { ArrowLeft, ArrowRight, Film, Plus, Save, Scissors, Trash2 } from 'lucide-react'
+import { ArrowLeft, ArrowRight, Film, Plus, Save, Scissors, Trash2 } from '../ui/ink-icons'
 import { formatTime } from '../demo'
 import { exercises } from '../types'
 import type { Exercise, Program, Segment, SegmentKind } from '../types'
+import { VideoTransport } from '../ui/VideoTransport'
 import './review.css'
 
 interface Props {
@@ -29,11 +30,20 @@ function label(segment: Segment) {
     : kinds[segment.kind]
 }
 
+function hasRepTarget(segment: Segment) {
+  return segment.kind === 'exercise' && segment.exercise !== undefined && segment.exercise !== 'plank'
+}
+
 export default function Review({ program, onChange, videoUrl, onBack, onSave, onStart, error, saving }: Props) {
   const video = useRef<HTMLVideoElement>(null)
   const [selectedId, setSelectedId] = useState(program.segments[0]?.id)
+  const [bulkReps, setBulkReps] = useState('')
+  const [bulkNotice, setBulkNotice] = useState('')
   const selected = program.segments.find(segment => segment.id === selectedId) ?? program.segments[0]
   const activeCount = program.segments.filter(segment => segment.kind === 'exercise').length
+  const repSetCount = program.segments.filter(hasRepTarget).length
+  const bulkTarget = Number(bulkReps)
+  const canApplyBulkTarget = repSetCount > 0 && Number.isSafeInteger(bulkTarget) && bulkTarget > 0
 
   function changeSegment(segment: Segment, patch: Partial<Segment>) {
     const next = { ...segment, ...patch }
@@ -107,8 +117,9 @@ export default function Review({ program, onChange, videoUrl, onBack, onSave, on
     <button className="button button-quiet review-back" onClick={onBack}><ArrowLeft size={16} aria-hidden="true" /> Back to library</button>
     <div className="review-heading">
       <div>
+        <span className="print-kicker">Training record</span>
         <h1 id="review-title">Workout analyzer</h1>
-        <p>Check the timeline and set your targets before starting.</p>
+        <p>{error ? 'Check the message below before continuing.' : 'Check the detected exercises and set your targets.'}</p>
       </div>
       <div className="review-actions">
         <button className="button button-quiet" disabled={Boolean(error) || saving} onClick={onSave}>
@@ -121,21 +132,49 @@ export default function Review({ program, onChange, videoUrl, onBack, onSave, on
     </div>
     {error && <p className="review-error" role="alert">{error}</p>}
 
+    {repSetCount > 0 && <section className="panel review-presets review-bulk-targets" aria-labelledby="review-all-reps">
+      <div>
+        <h2 id="review-all-reps">Set reps for all sets</h2>
+        <p>Use the same rep target for every set. Plank holds and recovery times stay as set.</p>
+        <p role="status">{bulkNotice}</p>
+      </div>
+      <form className="review-actions review-bulk-reps" onSubmit={event => {
+        event.preventDefault()
+        if (!canApplyBulkTarget) return
+        onChange({
+          ...program,
+          segments: program.segments.map(segment => hasRepTarget(segment) ? { ...segment, target: bulkTarget } : segment),
+        })
+        setBulkNotice(`Set ${bulkTarget} ${bulkTarget === 1 ? 'rep' : 'reps'} for ${repSetCount} ${repSetCount === 1 ? 'set' : 'sets'}.`)
+      }}>
+        <label>Reps per set<input type="number" min="1" step="1" inputMode="numeric" placeholder="e.g. 12"
+          value={bulkReps} onChange={event => { setBulkReps(event.target.value); setBulkNotice('') }} /></label>
+        <button className="button button-primary" type="submit" disabled={!canApplyBulkTarget}>Apply to all</button>
+      </form>
+    </section>}
+
     <div className="review-grid">
       <div className="panel review-preview">
         <div className="review-panel-header">
           <Film size={18} aria-hidden="true" />
-          <span>Instructor preview</span>
+          <span>Source footage</span>
           <span className="review-duration">{formatTime(program.duration)}</span>
         </div>
-        <video ref={video} src={videoUrl} preload="metadata" playsInline controls aria-label="Instructor preview" />
+        <div className="review-player">
+          <video ref={video} src={videoUrl} preload="metadata" playsInline aria-label="Instructor preview" />
+          <VideoTransport key={videoUrl} video={video} duration={program.duration} />
+        </div>
         <div className="review-preview-footer">
           <label>Workout title<input value={program.title} onChange={event => onChange({ ...program, title: event.target.value })} /></label>
           <span>{activeCount} {activeCount === 1 ? 'exercise' : 'exercises'}</span>
         </div>
       </div>
       <div className="panel review-timeline">
-        <div className="review-panel-header"><span>Exercise timeline</span></div>
+        <div className="review-panel-header"><span>Detected timeline</span></div>
+        {program.segments.length > 0 && <div className="review-duration-strip" aria-hidden="true">
+          {program.segments.map(segment => <span key={segment.id} className={`review-duration-mark segment-${segment.kind}`}
+            style={{ flexGrow: Math.max(0.02, segment.end - segment.start) }} />)}
+        </div>}
         {program.segments.length ? <ol className="review-segments">
           {program.segments.map(segment => (
             <li key={segment.id}>

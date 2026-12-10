@@ -12,11 +12,10 @@
   "type": "module",
   "private": true,
   "dependencies": {
-    "@fontsource-variable/manrope": "^5.3.2",
-    "@fontsource/barlow-condensed": "^5.3.1",
+    "@fontsource/barlow": "^5.3.1",
+    "@fontsource/barlow-semi-condensed": "^5.3.1",
     "@mediapipe/tasks-vision": "^0.10.32",
     "dexie": "^4.4.7",
-    "lucide-react": "^1.89.0",
     "qrcode": "^1.5.4",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",

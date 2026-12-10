@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { createMovementTracker } from '../motion'
+import { createWorkoutMovementTracker } from '../motion'
 import type { MovementTracker } from '../motion'
 import { useCamera } from '../pose/camera'
 import { exercises } from '../types'
@@ -71,7 +71,7 @@ export function PairingCamera({ token }: PairingCameraProps) {
         case 'target':
           // A fresh tracker needs a neutral pose before it counts, which is the recalibration on resume.
           current.current = message.exercise
-            ? { key: message.key, tracker: createMovementTracker(message.exercise) }
+            ? { key: message.key, tracker: createWorkoutMovementTracker(message.exercise) }
             : null
           setExercise(message.exercise)
           setLink(message.exercise ? 'tracking' : 'waiting')

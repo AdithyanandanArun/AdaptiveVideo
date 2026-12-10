@@ -1,0 +1,20 @@
+/* Voice settings read like a short field note beside the workout controls. */
+.voice-controls { display: grid; gap: 14px; padding: clamp(18px, 3vw, 24px); border: 1px solid var(--line); border-top: 3px solid var(--action); border-radius: var(--radius-frame, 6px); background: var(--panel); box-shadow: none; }
+.voice-heading { display: flex; align-items: center; gap: 13px; }
+.voice-heading h2 { font-size: clamp(1.7rem, 3vw, 2.2rem); }
+.voice-kicker { display: block; margin-bottom: 4px; color: var(--action-ink); font-size: .68rem; font-weight: 750; letter-spacing: .1em; }
+.voice-indicator { display: grid; place-items: center; flex: 0 0 44px; width: 44px; height: 44px; border: 1px solid var(--line); border-radius: 2px; background: var(--panel-raised); clip-path: polygon(2% 0, 100% 4%, 97% 97%, 0 100%); }
+.voice-indicator > span, .voice-status > span { width: 9px; height: 9px; border-radius: 50%; background: var(--muted); }
+.voice-controls:has(button[aria-pressed="true"]) .voice-indicator > span { background: var(--positive); box-shadow: 2px 2px 0 var(--second); }
+.voice-controls .privacy-note { max-width: 76ch; color: var(--muted); font-size: .83rem; line-height: 1.55; }
+.voice-controls .button { min-height: 46px; justify-self: start; }
+.voice-phrase { display: grid; gap: 6px; padding: 12px 0; border-top: 1px dashed var(--line); border-bottom: 1px dashed var(--line); }
+.voice-phrase > span:first-child { color: var(--action-ink); font-size: .65rem; font-weight: 750; letter-spacing: .1em; }
+.voice-phrase > span:last-child { color: var(--text); font-size: .86rem; line-height: 1.55; }
+.voice-status { display: flex; align-items: center; gap: 9px; color: var(--muted); font-size: .82rem; line-height: 1.45; }
+.voice-status-listening { color: var(--positive); }
+.voice-status-listening > span { background: var(--positive); }
+.voice-status-error > span, .voice-status-unsupported > span { background: var(--negative); }
+.voice-status { padding-top: 10px; border-top: 1px dashed var(--line); }
+@media (max-width: 520px) { .voice-controls .button { width: 100%; } }
+@media (prefers-reduced-motion: reduce) { .voice-controls *, .voice-controls *::before, .voice-controls *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; } }

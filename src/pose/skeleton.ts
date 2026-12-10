@@ -55,7 +55,7 @@ export function drawSkeleton(canvas: HTMLCanvasElement, frame: PoseFrame): void 
   ctx.lineCap = 'round'
   ctx.lineJoin = 'round'
   ctx.lineWidth = 3
-  ctx.strokeStyle = 'rgba(212, 250, 85, 0.88)'
+  ctx.strokeStyle = 'rgba(149, 176, 255, 0.95)'
 
   ctx.beginPath()
   for (const [startIdx, endIdx] of POSE_CONNECTIONS) {
@@ -69,8 +69,8 @@ export function drawSkeleton(canvas: HTMLCanvasElement, frame: PoseFrame): void 
   }
   ctx.stroke()
 
-  ctx.fillStyle = '#f4f2e9'
-  ctx.strokeStyle = '#121211'
+  ctx.fillStyle = '#f5f1e5'
+  ctx.strokeStyle = '#2a2118'
   ctx.lineWidth = 1.5
 
   for (let i = 0; i < landmarks.length; i++) {

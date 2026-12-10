@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode, type RefObject } from 'react'
-import { Activity, Camera, CameraOff, Check, Flag, Gauge, Hand, Pause, Play, Plus, RefreshCw, SkipBack, SkipForward, Timer, ArrowLeft } from 'lucide-react'
+import { Activity, Camera, CameraOff, Check, Flag, Gauge, Hand, Pause, Play, Plus, RefreshCw, SkipBack, SkipForward, Timer, ArrowLeft } from '../ui/ink-icons'
 import { exercises, type Program, type SessionReport } from '../types'
 import type { SessionEvent, SessionState } from '../session'
 import { WorkoutSetup } from '../personalize/WorkoutSetup'
@@ -7,6 +7,7 @@ import type { WorkoutPreferences } from '../personalize'
 import type { assessPose } from '../coaching'
 import { VoiceControls, type VoiceCommand } from '../voice'
 import { WearableControl } from '../wearables'
+import { ProgressRing } from '../ui/ProgressRing'
 import {
   type CameraStatus,
   type KeyAction,
@@ -103,7 +104,12 @@ export default function Studio({
             ? { label: 'Rest', tone: 'info' }
             : tracking
   const banner = state
-    ? replaying
+    ? state.seekFailed
+      ? { tone: 'danger', title: 'Video could not reach this segment', body: 'Press Resume to try again.' }
+      : status === 'active' && !replaying && state.matchingMovement === false
+        ? { tone: 'info', title: 'Match the instructor’s exercise',
+          body: segment?.exercise ? `Perform ${exercises[segment.exercise].toLowerCase()} to continue.` : 'Follow the movement shown in the video.' }
+      : replaying
       ? { tone: 'info', title: 'Watching the demonstration', body: 'Counting resumes when you return to the workout.' }
       : describeStatus({ status, isRest, restLeft, elapsed: state.elapsed, mode, cameraStatus: phoneActive ? 'ready' : cameraStatus, adaptive: state.adaptive, waiting: state.message === 'Waiting for your rep' })
     : null
@@ -509,12 +515,10 @@ function Meter({ label, value }: { label: string; value: number }) {
   const percent = Math.round(Math.min(1, Math.max(0, value)) * 100)
   return (
     <div className="studio-meter">
+      <ProgressRing label={label} value={value} />
       <div className="studio-meter-head">
         <span>{label}</span>
         <span>{percent}%</span>
-      </div>
-      <div className="studio-meter-track" role="progressbar" aria-label={label} aria-valuemin={0} aria-valuemax={100} aria-valuenow={percent}>
-        <div className="studio-meter-fill" style={{ width: `${percent}%` }} />
       </div>
     </div>
   )

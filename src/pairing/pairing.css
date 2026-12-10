@@ -1,20 +1,49 @@
-.pairing { display: grid; gap: 14px; padding: 20px; justify-items: start; }
-.pairing h3 { font-size: 1.5rem; }
-.pairing p, .pairing-status { margin: 0; color: var(--muted); font-size: .9rem; line-height: 1.5; }
-.pairing-copy { display: grid; gap: 8px; }
-.pairing-copy a { justify-self: start; min-height: 44px; display: inline-flex; align-items: center; text-decoration: underline; }
-.pairing [role="note"] { color: var(--text); }
-.pairing-qr { width: min(240px, 100%); height: auto; aspect-ratio: 1; padding: 8px; border-radius: 10px; background: #fff; }
-.pairing .button { min-height: 44px; }
+/* Trackside connection log: quiet paper, clear status, one orange action. */
+.pairing {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 18px 24px;
+  padding: clamp(18px, 3vw, 28px);
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-top: 3px solid var(--action);
+  border-radius: var(--radius-frame, 6px);
+  background: var(--panel);
+  box-shadow: none;
+}
+.pairing-copy { display: grid; gap: 10px; max-width: 54ch; }
+.pairing h3 { font-size: clamp(1.55rem, 3vw, 2rem); }
+.pairing p, .pairing-status { margin: 0; color: var(--muted); font-size: .9rem; line-height: 1.55; }
+.pairing-copy a { display: inline-flex; align-items: center; min-height: 44px; width: fit-content; color: var(--link); font-size: .88rem; font-weight: 700; text-underline-offset: 4px; }
+.pairing [role="note"] { padding: 10px 12px; border-left: 2px solid var(--action); background: var(--panel-raised); color: var(--text); }
+.pairing-qr { grid-column: 2; grid-row: 1 / span 3; display: block; width: min(240px, 100%); height: auto; aspect-ratio: 1; padding: 8px; border: 1px solid var(--line); border-radius: 2px; background: var(--qr-paper); image-rendering: pixelated; }
+.pairing .button { min-height: 46px; }
+.pairing-status:empty { display: none; }
 
-.pairing-camera { display: grid; gap: 14px; max-width: 760px; margin: 0 auto; padding: 16px; }
-.pairing-camera h1 { font-size: 2rem; margin: 0; }
-.pairing-camera .pairing-status { color: var(--text); font-size: 1rem; }
+.pairing-camera { display: grid; gap: 16px; width: min(100% - 24px, 760px); margin: 0 auto; padding: clamp(18px, 4vw, 30px); }
+.pairing-camera h1 { font-size: clamp(2rem, 8vw, 3rem); margin: 0; }
+.pairing-camera .pairing-status { padding: 14px 16px; border-left: 3px solid var(--action); background: var(--panel-raised); color: var(--text); font-size: 1rem; }
 .pairing-actions { display: flex; flex-wrap: wrap; gap: 10px; }
-.pairing-stage { position: relative; width: 100%; aspect-ratio: 4 / 3; max-height: 70vh; overflow: hidden; border-radius: 15px; background: #000; }
+.pairing-actions .button { min-height: 48px; }
+.pairing-stage { position: relative; width: 100%; aspect-ratio: 4 / 3; max-height: 70vh; overflow: hidden; border: 1px solid var(--line); border-radius: var(--radius-frame, 6px); background: var(--media); }
 .pairing-stage[hidden] { display: none; }
 .pairing-video, .pairing-overlay { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
 .pairing-overlay { pointer-events: none; }
-.pairing-error { display: grid; gap: 10px; justify-items: start; }
+.pairing-error { display: grid; gap: 10px; justify-items: start; padding: 14px; border: 1px dashed var(--negative); background: var(--panel-raised); }
 .pairing-error p { margin: 0; color: var(--text); }
-.pairing-error .button { min-height: 44px; }
+.pairing-error .button { min-height: 46px; }
+@media (max-width: 600px) {
+  .pairing { grid-template-columns: minmax(0, 1fr); justify-items: stretch; }
+  .pairing-qr { grid-column: 1; grid-row: auto; justify-self: center; width: min(240px, 78vw); }
+  .pairing-camera { padding-inline: 12px; }
+  .pairing-actions { display: grid; }
+  .pairing-actions .button { width: 100%; }
+}
+@media (max-width: 360px) {
+  .pairing { padding: 14px; }
+  .pairing-qr { width: min(240px, 100%); }
+  .pairing-camera { width: 100%; padding-inline: 12px; }
+}
+@media (prefers-reduced-motion: reduce) { .pairing *, .pairing-camera * { scroll-behavior: auto !important; } }

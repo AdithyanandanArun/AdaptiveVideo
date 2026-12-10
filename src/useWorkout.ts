@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { createMovementTracker, hasUsablePose } from './motion'
+import { createWorkoutMovementTracker, hasUsablePose } from './motion'
 import { useCamera } from './pose/camera'
 import { clearSkeleton } from './pose/skeleton'
 import { assessPose } from './coaching'
@@ -34,7 +34,7 @@ export function useWorkout(program: Program | undefined, open: boolean, preferen
   const activity = useRef<{ index: number; time: number; lastTick: number } | null>(null)
   const motion = useRef<{
     index: number
-    tracker: ReturnType<typeof createMovementTracker>
+    tracker: ReturnType<typeof createWorkoutMovementTracker>
     offset: number
   } | null>(null)
   const pose = useRef<{ at: number; usable: boolean; movement?: Movement }>({
@@ -74,7 +74,7 @@ export function useWorkout(program: Program | undefined, open: boolean, preferen
     if (motion.current?.index !== current.index) {
       motion.current = {
         index: current.index,
-        tracker: createMovementTracker(exercise),
+        tracker: createWorkoutMovementTracker(exercise),
         offset: exercise === 'plank' ? 0 : current.count,
       }
     }
@@ -258,11 +258,11 @@ export function useWorkout(program: Program | undefined, open: boolean, preferen
       } else if (mode === 'camera') {
         movement = phoneActive ? phone.current?.movement : pose.current.movement
       }
-      const videoTime = active.seekTo != null && active.seekId !== appliedSeek.current
-        ? active.seekTo
-        : video.ended && program ? Math.max(video.currentTime, Math.min(video.currentTime + VIDEO_END_TOLERANCE, program.duration))
-          : video.currentTime
-      dispatch({ type: 'tick', now, videoTime, movement })
+      const videoTime = !video.seeking && video.ended && program
+        ? Math.max(video.currentTime, Math.min(video.currentTime + VIDEO_END_TOLERANCE, program.duration))
+        : video.currentTime
+      const seeking = video.seeking || (active.seekTo !== null && active.seekId !== appliedSeek.current)
+      dispatch({ type: 'tick', now, videoTime, seeking, movement })
     }
 
     const onVisibility = () => {

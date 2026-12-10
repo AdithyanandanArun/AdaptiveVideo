@@ -6,8 +6,9 @@ export function WorkoutSetup({ preferences, onChange, hasJumpingJacks }: {
   hasJumpingJacks: boolean
 }) {
   return (
-    <fieldset className="workout-setup panel">
+    <fieldset className="workout-setup" aria-describedby="workout-settings-note">
       <legend>Workout settings</legend>
+      <p id="workout-settings-note" className="workout-setup-note">Adjust the session before you begin.</p>
       <label>Workout mode
         <select value={preferences.style} onChange={event => onChange({
           ...preferences, style: event.currentTarget.value as WorkoutPreferences['style'],

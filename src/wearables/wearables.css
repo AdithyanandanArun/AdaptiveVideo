@@ -1,20 +1,24 @@
-.wearable-control { display: grid; gap: 13px; padding: 19px; }
-.wearable-heading { display: flex; align-items: center; gap: 12px; }
-.wearable-icon { display: grid; place-items: center; width: 45px; height: 45px; border-radius: 11px; background: #333c23; color: var(--accent); }
-.wearable-heading h2 { margin-top: 4px; font-size: 1.8rem; }
-.wearable-kicker { color: var(--accent); font-size: .68rem; font-weight: 900; letter-spacing: .1em; }
-.wearable-intro, .wearable-disclaimer, .wearable-native-note { color: var(--muted); font-size: .8rem; line-height: 1.5; }
-.wearable-capability { padding: 10px 12px; border: 1px solid #655831; border-radius: 9px; background: #29271c; color: #e6dfc5; font-size: .8rem; line-height: 1.45; }
-.wearable-status { display: flex; align-items: flex-start; gap: 10px; padding: 12px; border: 1px solid var(--line); border-radius: 10px; background: #171814; }
-.wearable-status > svg { flex: 0 0 auto; margin-top: 1px; color: var(--accent); }
+/* Optional sensor entry styled as a printed equipment note. */
+.wearable-control { display: grid; gap: 14px; padding: clamp(18px, 3vw, 24px); border: 1px solid var(--line); border-top: 3px solid var(--second); border-radius: var(--radius-frame, 6px); background: var(--panel); box-shadow: none; }
+.wearable-heading { display: flex; align-items: center; gap: 13px; }
+.wearable-icon { display: grid; place-items: center; flex: 0 0 44px; width: 44px; height: 44px; border: 1px solid var(--line); border-radius: 2px; background: var(--panel-raised); color: var(--action); clip-path: polygon(3% 0, 100% 3%, 96% 96%, 0 100%); }
+.wearable-heading h2 { margin-top: 3px; font-size: clamp(1.7rem, 3vw, 2.2rem); }
+.wearable-kicker { color: var(--action-ink); font-size: .67rem; font-weight: 750; letter-spacing: .1em; }
+.wearable-intro, .wearable-disclaimer, .wearable-native-note { color: var(--muted); font-size: .82rem; line-height: 1.55; }
+.wearable-capability { padding: 11px 13px; border-left: 2px solid var(--warning); background: var(--panel-raised); color: var(--text); font-size: .82rem; line-height: 1.5; }
+.wearable-status { display: flex; align-items: flex-start; gap: 11px; padding: 12px; border: 1px solid var(--line); background: var(--panel-raised); }
+.wearable-status > svg { flex: 0 0 auto; margin-top: 1px; color: var(--muted); }
+.wearable-status:has(svg.lucide-bluetooth-connected) > svg { color: var(--positive); }
 .wearable-status strong, .wearable-status span { display: block; }
-.wearable-status strong { font-size: .85rem; }
-.wearable-status span { margin-top: 4px; color: var(--muted); font-size: .75rem; line-height: 1.4; }
-.wearable-reading { display: flex; align-items: baseline; flex-wrap: wrap; gap: 6px; padding: 8px 2px; }
-.wearable-reading strong { color: var(--accent); font-family: var(--display); font-size: 4.2rem; line-height: .95; }
-.wearable-reading > span { font-weight: 800; }
-.wearable-reading small { width: 100%; color: var(--muted); font-size: .73rem; }
-.wearable-waiting { color: var(--muted); font-size: .8rem; }
+.wearable-status strong { font-size: .88rem; }
+.wearable-status span { margin-top: 4px; color: var(--muted); font-size: .77rem; line-height: 1.45; }
+.wearable-reading { display: flex; align-items: baseline; flex-wrap: wrap; gap: 7px; padding: 12px 4px 8px; border-bottom: 1px dashed var(--line); }
+.wearable-reading strong { color: var(--positive); font-family: var(--display); font-size: clamp(3.7rem, 9vw, 5rem); line-height: .95; font-variant-numeric: tabular-nums; }
+.wearable-reading > span { color: var(--muted); font-size: .87rem; font-weight: 700; }
+.wearable-reading small { width: 100%; color: var(--muted); font-size: .74rem; }
+.wearable-waiting { color: var(--muted); font-size: .82rem; }
 .wearable-actions { display: flex; }
-.wearable-actions .button { width: 100%; }
-.wearable-spec-link { width: fit-content; font-size: .76rem; font-weight: 800; text-underline-offset: 3px; }
+.wearable-actions .button { width: 100%; min-height: 48px; }
+.wearable-spec-link { width: fit-content; min-height: 44px; display: inline-flex; align-items: center; color: var(--link); font-size: .78rem; font-weight: 700; text-underline-offset: 4px; }
+@media (max-width: 480px) { .wearable-heading { align-items: flex-start; } }
+@media (prefers-reduced-motion: reduce) { .wearable-control *, .wearable-control *::before, .wearable-control *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; } }

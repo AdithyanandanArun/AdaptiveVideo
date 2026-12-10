@@ -15,10 +15,12 @@ export interface SessionState {
   tempo: number | null
   resting?: boolean
   replaying?: boolean
+  matchingMovement?: boolean
+  seekFailed?: boolean
 }
 
 export type SessionEvent =
-  | { type: 'tick'; now: number; videoTime: number; movement?: Movement }
+  | { type: 'tick'; now: number; videoTime: number; seeking?: boolean; movement?: Movement }
   | { type: 'pause' | 'resume' | 'skip' | 'previous' | 'rest' | 'extend' | 'ready' | 'count' | 'finish' | 'replay' | 'slow'; now: number }
   | { type: 'adaptive'; enabled: boolean; now: number }
 
@@ -61,6 +63,7 @@ export function createSession(program: Program, options: {
   let seekId = 0
   let seekTo: number | null = null
   let seekPending: { target: number; deadline: number } | null = null
+  let failedSeek: number | null = null
   let adaptive = options.adaptive
   let paused = false
   let finished = false
@@ -72,6 +75,7 @@ export function createSession(program: Program, options: {
   let elapsedMs = 0
   let lastMovementReps: number | null = null
   let userPhase: number | null = null
+  let matchingMovement = true
   let userPeriod: number | null = null
   let lastRepAt = options.now
   let rate = 1
@@ -131,6 +135,7 @@ export function createSession(program: Program, options: {
     breakMs = 0
     userPeriod = null
     userPhase = null
+    matchingMovement = true
     lastMovementReps = null
     untrackedSince = null
     lost = false
@@ -143,6 +148,7 @@ export function createSession(program: Program, options: {
     seekId++
     seekTo = target
     seekPending = { target, deadline: now + SEEK_TIMEOUT_MS }
+    failedSeek = null
     curT = target
     lastT = target
   }
@@ -200,25 +206,22 @@ export function createSession(program: Program, options: {
       if (isTimed(s) || s.reps.length === 0 || crossed(lastT, curT, s.reps)) advanceFrom(active, now)
       return
     }
-    if (isTimed(s) || !adaptive || s.reps.length === 0) return
+    if (isTimed(s) || !adaptive || s.target <= 0) return
 
     const reps = s.reps
     let k = 0
     for (let i = 0; i < reps.length; i++) if (reps[i].start <= curT) k = i
     const rep = reps[k]
-    const period = rep.end - rep.start
-    let requested = 1
-    let limited = false
+    const period = rep ? rep.end - rep.start : (s.end - s.start) / s.target
     const pacingPeriod = userPeriod === null ? preferredTempo
       : preferredTempo === null ? userPeriod : (2 * userPeriod + preferredTempo) / 3
-    if (pacingPeriod !== null && period > 0) {
-      const correction = s.sourceExercise ? 0 : RATE_GAIN * phaseError(curT, rep)
-      requested = period / pacingPeriod + correction
-      limited = requested < RATE_MIN
-    }
+    const baseRate = pacingPeriod !== null && period > 0 ? period / pacingPeriod : 1
+    const correction = !rep || s.sourceExercise ? 0 : RATE_GAIN * phaseError(curT, rep)
+    const requested = baseRate + correction
+    const limited = requested < RATE_MIN
 
     // Rate limit reached or user stopped: park at the boundary instead of drifting.
-    if (crossed(lastT, curT, reps) && (limited || now - lastRepAt > STALL_MS)) {
+    if (crossed(lastT, curT, reps) && (!matchingMovement || limited || now - lastRepAt > STALL_MS)) {
       waiting = true
       adaptations++
       return
@@ -245,9 +248,11 @@ export function createSession(program: Program, options: {
       return
     }
     untrackedSince = null
-    userPhase = m?.phase ?? null
     const prev = lastMovementReps
     if (m) lastMovementReps = m.reps
+    matchingMovement = m?.matching !== false
+    if (!matchingMovement) return
+    userPhase = m?.phase ?? null
 
     if (paused || lost || resting()) return
 
@@ -268,19 +273,25 @@ export function createSession(program: Program, options: {
     }
   }
 
-  function tick(now: number, dt: number, videoTime: number, movement?: Movement) {
+  function tick(now: number, dt: number, videoTime: number, seeking: boolean, movement?: Movement) {
     if (breakMs > 0) {
       if (!paused) breakMs = Math.max(0, breakMs - dt)
       lastRepAt = now
       return
     }
-    if (!replay) sense(now, dt, movement)
-
     if (seekPending) {
       const { target, deadline } = seekPending
-      if (Math.abs(videoTime - target) > SEEK_TOLERANCE && now < deadline) return
+      if (seeking || Math.abs(videoTime - target) > SEEK_TOLERANCE) {
+        if (now < deadline) return
+        failedSeek = target
+        seekPending = null
+        paused = true
+        return
+      }
       seekPending = null
     }
+    if (seeking) return
+    if (!replay) sense(now, dt, movement)
 
     lastT = curT
     curT = videoTime
@@ -313,12 +324,14 @@ export function createSession(program: Program, options: {
     const remaining = complete ? 0 : breakMs > 0 ? Math.ceil(breakMs / 1000)
       : s!.kind === 'rest' ? Math.ceil(restLeft(s!)) : Math.max(0, target - count)
     if (complete) message = 'Workout complete'
+    else if (failedSeek !== null) message = 'Video could not reach this segment. Press resume to retry.'
     else if (paused) message = 'Paused'
     else if (resting()) message = `${remaining} s left`
     else if (replay) message = 'Watching the demonstration'
     else if (lost) message = 'Step back into view, then resume'
     else if (s!.kind === 'exercise') {
-      message = waiting ? 'Waiting for your rep' : isTimed(s!) ? `${count}/${target} s` : `${count}/${target}`
+      message = !matchingMovement ? 'Match the instructor’s exercise'
+        : waiting ? 'Waiting for your rep' : isTimed(s!) ? `${count}/${target} s` : `${count}/${target}`
     } else {
       message = s!.kind === 'demonstration' ? 'Watch the demonstration'
         : s!.kind === 'transition' ? 'Transition' : 'Follow along'
@@ -329,6 +342,8 @@ export function createSession(program: Program, options: {
       index: complete ? segments.length : active,
       count,
       remaining,
+      matchingMovement,
+      seekFailed: failedSeek !== null,
       rate: playbackRate(),
       playing: playing(),
       seekTo,
@@ -354,7 +369,7 @@ export function createSession(program: Program, options: {
 
     switch (event.type) {
       case 'tick':
-        tick(now, dt, event.videoTime, event.movement)
+        tick(now, dt, event.videoTime, event.seeking ?? false, event.movement)
         break
 
       case 'pause':
@@ -366,6 +381,7 @@ export function createSession(program: Program, options: {
 
       case 'resume':
         if (finished) break
+        if (failedSeek !== null) seek(failedSeek, now)
         paused = false
         waiting = false
         lastRepAt = now
