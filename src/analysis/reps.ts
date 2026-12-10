@@ -42,7 +42,6 @@ function selectExerciseSignal(
           minExcursion: 0.2,
         }
       }
-      const kneeRels = usable.map(f => f.kneeYRelativeToHip)
       return {
         samples: usable
           .filter(f => f.kneeYRelativeToHip !== null)

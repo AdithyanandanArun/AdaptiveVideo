@@ -181,7 +181,7 @@ export function WearableControl() {
       {secureContext && !bluetooth && <p className="wearable-capability" role="note">Web Bluetooth is unavailable in this browser or blocked by its Permissions Policy. Browser and operating-system support varies.</p>}
 
       <div className="wearable-status" role="status" aria-live="polite">
-        {connected ? <BluetoothConnected size={18} aria-hidden="true" /> : <Bluetooth size={18} aria-hidden="true" />}
+        {connected ? <BluetoothConnected className="wearable-connected-icon" size={18} /> : <Bluetooth size={18} />}
         <div><strong>{statusLabel}</strong>{statusMessage && <span>{statusMessage}</span>}</div>
       </div>
 

@@ -24,17 +24,13 @@
 .progress-card-sub { margin-top: 3px; color: var(--muted); font-size: .79rem; line-height: 1.45; }
 .progress-legend { display: inline-flex; align-items: center; gap: 5px; color: var(--muted); font-size: .68rem; }
 .legend-dot { width: 10px; height: 10px; border: 1px solid var(--line); }
-.legend-dot.level-0 { background: var(--panel-raised); }
-.legend-dot.level-1 { background: var(--action); }
-.legend-dot.level-2 { background: var(--second); }
-.legend-dot.level-3 { background: var(--text); }
 .progress-calendar-scroll { width: 100%; overflow-x: auto; }
 .progress-calendar-table { width: 100%; min-width: 0; border-collapse: separate; border-spacing: 4px; table-layout: fixed; }
 .progress-calendar-table th { padding-bottom: 4px; color: var(--muted); font-family: var(--display); font-size: .68rem; font-weight: 700; text-align: center; text-transform: uppercase; letter-spacing: .05em; }
 .calendar-cell { height: 45px; padding: 4px; border: 0; border-bottom: 1px solid var(--line); background: transparent; vertical-align: top; text-align: left; }
-.calendar-cell.level-3 { background: var(--action); }
-.calendar-cell.level-1 { background: color-mix(in srgb, var(--action) 18%, transparent); }
-.calendar-cell.level-2 { background: color-mix(in srgb, var(--action) 42%, transparent); }
+:is(.calendar-cell, .legend-dot).level-1 { background: color-mix(in srgb, var(--action) 18%, transparent); }
+:is(.calendar-cell, .legend-dot).level-2 { background: color-mix(in srgb, var(--action) 42%, transparent); }
+:is(.calendar-cell, .legend-dot).level-3 { background: var(--action); }
 .calendar-cell.is-today { outline: 2px solid var(--second); outline-offset: -2px; }
 .calendar-cell.is-future { border-style: dashed; opacity: .65; }
 .calendar-day-num { display: block; font-size: .7rem; font-variant-numeric: tabular-nums; color: var(--muted); line-height: 1; }
@@ -48,8 +44,7 @@
 .week-value { font-family: var(--display); font-size: .96rem; font-variant-numeric: tabular-nums; color: var(--text); }
 .week-meta { font-variant-numeric: tabular-nums; }
 .progress-exercise-list { display: grid; gap: 0; list-style: none; margin: 0; padding: 0; }
-.progress-exercise-item { display: grid; gap: 7px; padding: 12px 0; border-top: 1px dashed var(--line); }
-.progress-exercise-item { border-top-style: solid; }
+.progress-exercise-item { display: grid; gap: 7px; padding: 12px 0; border-top: 1px solid var(--line); }
 .progress-exercise-row { display: flex; align-items: baseline; justify-content: space-between; gap: 8px 12px; flex-wrap: wrap; }
 .progress-exercise-row strong { font-family: var(--display); font-size: 1.13rem; line-height: 1.1; }
 .progress-exercise-meta { color: var(--muted); font-size: .74rem; font-variant-numeric: tabular-nums; }

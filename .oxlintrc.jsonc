@@ -1,0 +1,18 @@
+{
+  "$schema": "./node_modules/oxlint/configuration_schema.json",
+  "plugins": ["unicorn", "typescript", "oxc", "react", "jsx-a11y"],
+  "ignorePatterns": ["dist/", "playwright-report/", "test-results/", "public/wasm/"],
+  "rules": {
+    "react/rules-of-hooks": "error",
+    "react/exhaustive-deps": "error",
+    // Layout containers with valid live-region, control-group, or progress roles are intentional.
+    "jsx-a11y/prefer-tag-over-role": "off"
+  },
+  "overrides": [
+    {
+      "files": ["src/review/Review.tsx", "src/studio/Studio.tsx"],
+      // User-imported footage supplies no caption track. The live camera preview carries no audio.
+      "rules": { "jsx-a11y/media-has-caption": "off" }
+    }
+  ]
+}

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useEffectEvent, useRef, useState } from 'react'
 import { voicePhrases, type VoiceCommand } from './commands'
 import { browserRecognizer, createVoiceListener, type VoiceListener, type VoiceState } from './recognizer'
 import './voice.css'
@@ -12,8 +12,7 @@ const initialState = (): VoiceState => browserRecognizer()
 export function VoiceControls({ onCommand }: { onCommand: (command: VoiceCommand) => void }) {
   const [state, setState] = useState<VoiceState>(initialState)
   const listener = useRef<VoiceListener | null>(null)
-  const commandRef = useRef(onCommand)
-  commandRef.current = onCommand
+  const handleCommand = useEffectEvent(onCommand)
 
   // The listener exists only while mounted; it is created by the user's first click, not here.
   useEffect(() => {
@@ -21,7 +20,7 @@ export function VoiceControls({ onCommand }: { onCommand: (command: VoiceCommand
     const created = createVoiceListener({
       create: () => (create ? create() : null),
       lang: typeof navigator !== 'undefined' && navigator.language.toLowerCase().startsWith('en') ? navigator.language : 'en-US',
-      onCommand: command => commandRef.current(command),
+      onCommand: command => handleCommand(command),
       onState: setState,
     })
     listener.current = created

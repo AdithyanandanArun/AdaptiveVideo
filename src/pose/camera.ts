@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { RefObject } from 'react'
 import { createPoseDetector } from './index'
 import type { PoseDetector } from './index'
@@ -72,7 +72,9 @@ export function useCamera(enabled: boolean, onPose: (frame: PoseFrame) => void):
   const videoRef = useRef<HTMLVideoElement | null>(null)
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
   const onPoseRef = useRef(onPose)
-  onPoseRef.current = onPose
+  useLayoutEffect(() => {
+    onPoseRef.current = onPose
+  }, [onPose])
   const runRef = useRef(0)
 
   const retry = useCallback(() => {
@@ -118,11 +120,13 @@ export function useCamera(enabled: boolean, onPose: (frame: PoseFrame) => void):
     }
 
     if (!enabled) {
+      // oxlint-disable-next-line react/set-state-in-effect -- Stream shutdown and its status are synchronized here.
       setStatus('off')
       setError('')
       return dispose
     }
 
+    // oxlint-disable-next-line react/set-state-in-effect -- This effect starts the camera acquisition.
     setStatus('starting')
     setError('')
 

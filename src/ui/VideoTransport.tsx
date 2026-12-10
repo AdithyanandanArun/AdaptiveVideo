@@ -46,14 +46,20 @@ export function VideoTransport({ video, duration }: { video: RefObject<HTMLVideo
       aria-valuetext={`${formatTime(current)} of ${formatTime(duration)}`}
       style={{ '--played': `${duration > 0 ? current / duration * 100 : 0}%` } as CSSProperties}
       onChange={event => {
-        if (!video.current) return
+        const player = video.current
+        if (!player) return
         const next = event.currentTarget.valueAsNumber
-        video.current.currentTime = next
+        // oxlint-disable-next-line react/immutability -- Seeking writes to the browser's media element, not React state.
+        player.currentTime = next
         setTime(next)
       }} />
     <span className="transport-time" aria-hidden="true">{formatTime(current)} / {formatTime(duration)}</span>
     <button className="button button-quiet icon-button" type="button" aria-label={muted ? 'Unmute preview' : 'Mute preview'}
-      onClick={() => { if (video.current) video.current.muted = !video.current.muted }}>
+      onClick={() => {
+        const player = video.current
+        // oxlint-disable-next-line react/immutability -- Muting uses the browser's media element API.
+        if (player) player.muted = !player.muted
+      }}>
       {muted ? <VolumeX size={17} aria-hidden="true" /> : <Volume2 size={17} aria-hidden="true" />}
     </button>
     {typeof document !== 'undefined' && document.fullscreenEnabled && <button className="button button-quiet icon-button"

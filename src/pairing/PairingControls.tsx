@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { Exercise, Movement } from '../types'
 import { PAIRING_HASH_PREFIX, parseDesktopEvent, parseFrame, pairingSocketUrl } from './protocol'
 import type { PairingReason } from './protocol'
@@ -31,7 +31,7 @@ export function PairingControls({ exercise, onMovement, targetKey, active }: Pai
   const [generation, setGeneration] = useState(0)
   const [phase, setPhase] = useState<Phase>('connecting')
   const [token, setToken] = useState<string>()
-  const [qr, setQr] = useState<string>()
+  const [qr, setQr] = useState<{ url: string; dataUrl: string }>()
   const [notice, setNotice] = useState('')
   const phoneUrl = token ? `${location.origin}${location.pathname}${PAIRING_HASH_PREFIX}${token}` : undefined
   const socket = useRef<WebSocket | null>(null)
@@ -39,9 +39,6 @@ export function PairingControls({ exercise, onMovement, targetKey, active }: Pai
   const target = useRef({ key: targetKey, exercise, active })
   const live = useRef(false)
   const lastAt = useRef(0)
-  emit.current = onMovement
-  target.current = { key: targetKey, exercise, active }
-
   // Only sends null after a non-null movement, so the parent is not notified on every render.
   const publish = useCallback((movement: Movement | null) => {
     if (movement) {
@@ -55,13 +52,20 @@ export function PairingControls({ exercise, onMovement, targetKey, active }: Pai
     emit.current(movement)
   }, [])
 
+  useLayoutEffect(() => {
+    emit.current = onMovement
+    target.current = { key: targetKey, exercise, active }
+  }, [onMovement, targetKey, exercise, active])
+
+  // Invalidate the previous target as soon as its replacement is committed.
+  useLayoutEffect(() => {
+    publish(null)
+  }, [targetKey, exercise, active, publish])
+
   useEffect(() => {
     const ws = new WebSocket(pairingSocketUrl(window.location))
     socket.current = ws
     let done = false
-    setPhase('connecting')
-    setToken(undefined)
-    setNotice('')
 
     // Marks the connection done first, so the close event that follows cannot replace the reason.
     const fail = (text: string) => {
@@ -101,6 +105,9 @@ export function PairingControls({ exercise, onMovement, targetKey, active }: Pai
     ws.onclose = () => {
       if (!done) fail('The pairing connection ended. Create a new code.')
     }
+    ws.onerror = () => {
+      if (!done) fail('Could not reach the phone camera relay. Use this device’s camera or count manually.')
+    }
 
     return () => {
       done = true
@@ -134,17 +141,16 @@ export function PairingControls({ exercise, onMovement, targetKey, active }: Pai
 
   useEffect(() => {
     if (!phoneUrl) {
-      setQr(undefined)
       return
     }
     let cancelled = false
     import('qrcode')
       .then(({ default: QRCode }) => QRCode.toDataURL(phoneUrl, { errorCorrectionLevel: 'M', margin: 2, width: 240 }))
       .then((dataUrl: string) => {
-        if (!cancelled) setQr(dataUrl)
+        if (!cancelled) setQr({ url: phoneUrl, dataUrl })
       })
       .catch(() => {
-        if (!cancelled) setNotice('The QR code could not be drawn. Create a new code.')
+        if (!cancelled) setNotice('The QR code could not be drawn. Open the phone camera link instead.')
       })
     return () => {
       cancelled = true
@@ -167,11 +173,16 @@ export function PairingControls({ exercise, onMovement, targetKey, active }: Pai
         {isLocalHost() && <p role="note">For a phone on your network, open the app at this computer’s HTTPS network address to generate a reachable QR code.</p>}
         {phase === 'waiting' && phoneUrl && <a href={phoneUrl} target="_blank" rel="noreferrer">Open phone camera link</a>}
       </div>
-      {phase === 'waiting' && qr && (
-        <img className="pairing-qr" src={qr} width={240} height={240} alt="QR code that opens the phone camera page" />
+      {phase === 'waiting' && phoneUrl && qr?.url === phoneUrl && (
+        <img className="pairing-qr" src={qr.dataUrl} width={240} height={240} alt="QR code that opens the phone camera page" />
       )}
       {phase === 'closed' && (
-        <button className="button button-primary" type="button" onClick={() => setGeneration(n => n + 1)}>
+        <button className="button button-primary" type="button" onClick={() => {
+          setPhase('connecting')
+          setToken(undefined)
+          setNotice('')
+          setGeneration(n => n + 1)
+        }}>
           New code
         </button>
       )}

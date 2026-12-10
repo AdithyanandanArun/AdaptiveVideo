@@ -29,8 +29,11 @@ function refuseDownload(route: Route, error: string) {
 
 async function openYouTubeWorkout(page: Page) {
   await page.goto('/')
-  await page.getByRole('button', { name: 'Open YouTube workout' }).click()
+  await page.getByRole('button', { name: 'Open YouTube workout' }).press('Enter')
   await expect(page.getByRole('heading', { name: 'YouTube workout', exact: true })).toBeVisible()
+  const main = page.getByRole('main')
+  await expect(main).toBeFocused()
+  await expect(main).toHaveCSS('outline-style', 'solid')
 }
 
 function linkField(page: Page) {

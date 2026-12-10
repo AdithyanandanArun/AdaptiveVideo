@@ -213,8 +213,6 @@ export function extractFrameFeatures(frame: PoseFrame): FrameFeatures {
 
   const lSh = pts[L_SHOULDER] ?? null
   const rSh = pts[R_SHOULDER] ?? null
-  const lEl = pts[L_ELBOW] ?? null
-  const rEl = pts[R_ELBOW] ?? null
   const lWr = pts[L_WRIST] ?? null
   const rWr = pts[R_WRIST] ?? null
   const lHip = pts[L_HIP] ?? null
