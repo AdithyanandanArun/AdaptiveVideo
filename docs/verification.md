@@ -40,6 +40,15 @@ The production build, 370 Vitest checks, and 18 Playwright tests passed. A trust
 
 Headless Chrome 158.0.8127.88 ran the production CPU worker on an Intel Core i7-13620H. The bundled 338 × 640, 24 FPS clip provided the stream. After calibration, the browser sampled 63 pose results across about 4.9 seconds. The pipeline averaged **12.7 pose results per second**, below the 15 FPS goal. The **95th percentile was 99 ms** from pose sample submission to the next animation frame after the worker result. That interval excludes physical capture time. It measures the prerecorded browser path through pose feedback.
 
+On a separate AMD Ryzen 7 250 with headless Chrome 158.0.8127.109, the same recorded stream compared the original display-refresh polling with sampling on [presented video frames](https://developer.mozilla.org/en-US/docs/Web/API/HTMLVideoElement/requestVideoFrameCallback). Both builds used the same local MediaPipe Lite model and production worker. Each range below covers repeat runs on that machine.
+
+| Chrome configuration | Original pose results/sec | Updated pose results/sec | Original p95 | Updated p95 |
+| --- | ---: | ---: | ---: | ---: |
+| Default, 3 runs | 18.0 | 18.2–19.0 | 13.7–20.5 ms | 13.9–27.5 ms |
+| `--disable-gpu`, 2 runs | 15.3 | 18.3–18.4 | 33.0 ms | 33.1–48.3 ms |
+
+The GPU-disabled run gained about 20% in pose throughput; feedback latency did not consistently improve. The benchmark still excludes physical capture time. The animation-frame fallback also counted a squat from the recorded stream in a browser test with video-frame callbacks disabled. Physical-device coverage and model accuracy are not established by these runs. [MediaPipe’s web guide](https://developers.google.com/edge/mediapipe/solutions/vision/pose_landmarker/web_js) explains why the synchronous inference calls run in a worker.
+
 ## Synthetic comparison with conventional video
 
 An independent test harness runs the production session controller and two 1× video models against the same scripted squat timings. The clip contains six instructor reps at 3 seconds per rep. The unassisted player runs at 1× and pauses for a scripted interruption. In the assisted condition, the user also pauses and resumes whenever an instructor rep finishes before the matching user rep. Phase error is the shortest distance between the two repetition phases multiplied by the instructor period. It includes warmup and reacquisition samples.

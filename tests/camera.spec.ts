@@ -91,6 +91,54 @@ test('camera permission denial leaves manual counting available', async ({ page 
   await expect(reps).toHaveText('1')
 })
 
+test('releases a ready pose worker when camera permission is denied late', async ({ page }) => {
+  await importWorkout(page)
+  await page.evaluate(() => {
+    const original = Worker.prototype.postMessage
+    let markReady: () => void
+    const ready = new Promise<void>(resolve => { markReady = resolve })
+    Worker.prototype.postMessage = function (...args: [unknown, (Transferable[] | StructuredSerializeOptions)?]) {
+      this.addEventListener('message', event => {
+        if (event.data?.type !== 'ready') return
+        const terminate = this.terminate
+        this.terminate = () => {
+          document.documentElement.dataset.cameraWorkerClosed = 'true'
+          terminate.call(this)
+        }
+        // Let the worker initializer finish before the user rejects the permission request.
+        window.setTimeout(markReady, 0)
+      }, { once: true })
+      Reflect.apply(original, this, args)
+    }
+    Object.defineProperty(navigator.mediaDevices, 'getUserMedia', {
+      configurable: true,
+      value: async () => {
+        await ready
+        throw new DOMException('Permission denied', 'NotAllowedError')
+      },
+    })
+  })
+  await page.getByRole('button', { name: 'Enable camera' }).click()
+  await expect(page.getByText(/Camera permission was denied/i)).toBeVisible({ timeout: 20_000 })
+  await expect(page.locator('html')).toHaveAttribute('data-camera-worker-closed', 'true')
+})
+
+test('counts a recorded squat without video-frame callback support', async ({ page }) => {
+  test.setTimeout(120_000)
+  await page.addInitScript(() => {
+    Object.defineProperty(HTMLVideoElement.prototype, 'requestVideoFrameCallback', { value: undefined })
+  })
+  await useImportedClipAsCamera(page)
+  await importWorkout(page)
+
+  await page.getByRole('button', { name: 'Enable camera' }).click()
+  await expect(page.getByRole('button', { name: /Count with camera/ })).toBeEnabled({ timeout: 45_000 })
+  await page.getByRole('button', { name: /Count with camera/ }).click()
+
+  const reps = page.locator('.studio-stat').filter({ hasText: 'Reps' }).locator('.stat-number')
+  await expect.poll(async () => Number(await reps.textContent()), { timeout: 30_000 }).toBeGreaterThan(0)
+})
+
 test('camera mode analyzes the imported clip, handles stream loss, and stops tracks on exit', async ({ page }) => {
   test.setTimeout(180_000)
   await useImportedClipAsCamera(page)

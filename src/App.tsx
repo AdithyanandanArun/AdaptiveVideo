@@ -418,6 +418,7 @@ function WorkoutApp() {
         {page === 'studio' && sessionProgram && source && <Studio program={sessionProgram} videoUrl={source.url} mode={workout.mode}
           state={workout.state} videoRef={workout.videoRef} cameraRef={workout.camera.videoRef} canvasRef={workout.camera.canvasRef}
           cameraStatus={workout.camera.status} cameraError={workout.camera.error} visible={workout.visible}
+          cameraOrientation={workout.cameraOrientation}
           preferences={preferences} onPreferences={updatePreferences} coaching={workout.coaching}
           phoneActive={workout.phoneActive} phoneVisible={workout.phoneVisible}
           pairing={<PairingControls exercise={pairingExercise}

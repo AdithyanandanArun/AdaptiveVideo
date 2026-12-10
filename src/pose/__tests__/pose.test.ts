@@ -52,6 +52,7 @@ describe('pose detector and skeleton canvas', () => {
   })
 
   afterEach(() => {
+    vi.useRealTimers()
     vi.unstubAllGlobals()
   })
 
@@ -188,6 +189,44 @@ describe('pose detector and skeleton canvas', () => {
     detector.close()
   })
 
+  it.each([
+    { videoAdvanced: false, expectedLandmarks: 33 },
+    { videoAdvanced: true, expectedLandmarks: 0 },
+  ])('falls back from a stalled worker (video advanced: $videoAdvanced)', async ({ videoAdvanced, expectedLandmarks }) => {
+    vi.useFakeTimers()
+    vi.stubGlobal('createImageBitmap', vi.fn().mockResolvedValue({ close: vi.fn() }))
+    class UnresponsiveWorker {
+      onmessage: ((event: MessageEvent) => void) | null = null
+      onerror: ((event: ErrorEvent) => void) | null = null
+      onmessageerror: (() => void) | null = null
+
+      postMessage(message: Record<string, unknown>) {
+        if (message.type === 'init') {
+          queueMicrotask(() => {
+            this.onmessage?.({ data: { type: 'ready', id: message.id } } as MessageEvent)
+          })
+        }
+      }
+
+      terminate() {}
+    }
+    vi.stubGlobal('Worker', UnresponsiveWorker)
+
+    const detector = await createPoseDetector()
+    const video = mockVideo({ currentTime: 0.25 })
+    const result = detector.detect(video, 0.25)
+    await vi.advanceTimersByTimeAsync(14_999)
+    if (videoAdvanced) video.currentTime = 1
+    await vi.advanceTimersByTimeAsync(1)
+
+    const frame = await result
+    expect(frame.time).toBe(0.25)
+    expect(frame.landmarks).toHaveLength(expectedLandmarks)
+    expect((await detector.detect(video, video.currentTime)).landmarks).toHaveLength(33)
+    expect(mockCreateFromOptions).toHaveBeenCalledTimes(1)
+    detector.close()
+  })
+
   it('draws visible skeleton connections and clears on empty pose', () => {
     const ops: string[] = []
     const ctx = {
@@ -234,5 +273,31 @@ describe('pose detector and skeleton canvas', () => {
 
     clearSkeleton(canvas)
     expect(ctx.clearRect).toHaveBeenCalledTimes(3)
+  })
+
+  it.each([
+    { width: 120, height: 240, aspectRatio: 2, x: 30, y: 105 },
+    { width: 240, height: 120, aspectRatio: 0.5, x: 105, y: 30 },
+  ])('lines up with contained video in a $width × $height pane', ({ width, height, aspectRatio, x, y }) => {
+    const ctx = {
+      clearRect: vi.fn(),
+      save: vi.fn(),
+      restore: vi.fn(),
+      beginPath: vi.fn(),
+      stroke: vi.fn(),
+      arc: vi.fn(),
+      fill: vi.fn(),
+    }
+    const canvas = {
+      width: 0,
+      height: 0,
+      clientWidth: width,
+      clientHeight: height,
+      getContext: () => ctx,
+    } as unknown as HTMLCanvasElement
+
+    drawSkeleton(canvas, { time: 1, aspectRatio, landmarks: [{ x: 0.25, y: 0.25, z: 0, visibility: 1 }] })
+
+    expect(ctx.arc).toHaveBeenCalledWith(x, y, 3, 0, Math.PI * 2)
   })
 })

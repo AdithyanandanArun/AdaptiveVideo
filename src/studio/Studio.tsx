@@ -1,10 +1,11 @@
-import { useEffect, useRef, useState, type ReactNode, type RefObject } from 'react'
+import { useEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from 'react'
 import { Activity, Camera, CameraOff, Check, Flag, Gauge, Hand, Pause, Play, Plus, RefreshCw, SkipBack, SkipForward, Timer, ArrowLeft } from '../ui/ink-icons'
 import { exercises, type Program, type SessionReport } from '../types'
 import type { SessionEvent, SessionState } from '../session'
 import { WorkoutSetup } from '../personalize/WorkoutSetup'
 import type { WorkoutPreferences } from '../personalize'
 import type { assessPose } from '../coaching'
+import { defaultCameraOrientation, type CameraOrientation } from '../pose/framing'
 import { VoiceControls, type VoiceCommand } from '../voice'
 import { WearableControl } from '../wearables'
 import { ProgressRing } from '../ui/ProgressRing'
@@ -42,6 +43,7 @@ interface StudioProps {
   pairing: ReactNode
   phoneActive: boolean
   phoneVisible: boolean
+  cameraOrientation?: CameraOrientation
   onRetry: () => void
   onStart: (mode: SessionReport['mode'], usePhone?: boolean) => void
   onEvent: (event: SessionEvent) => void
@@ -71,6 +73,7 @@ export default function Studio({
   pairing,
   phoneActive,
   phoneVisible,
+  cameraOrientation,
   onRetry,
   onStart,
   onEvent,
@@ -78,6 +81,12 @@ export default function Studio({
 }: StudioProps) {
   const [pairingEnabled, setPairingEnabled] = useState(false)
   const isCalibration = state === null
+  const titleRef = useRef<HTMLHeadingElement>(null)
+  useEffect(() => {
+    if (isCalibration) return
+    titleRef.current?.focus({ preventScroll: true })
+    window.scrollTo(0, 0)
+  }, [isCalibration])
   const status = state?.status
   const paused = status === 'paused'
   const lost = status === 'tracking-lost'
@@ -87,6 +96,17 @@ export default function Studio({
   const timed = isTimed(segment)
   const replaying = state?.replaying ?? false
   const cameraActive = mode === 'camera'
+  const showLocalCamera = isCalibration || (cameraActive && !phoneActive && !complete)
+  const firstExercise = isCalibration ? program.segments.find(item => item.kind === 'exercise')?.exercise : undefined
+  const orientation = cameraOrientation ?? defaultCameraOrientation(segment?.exercise ?? firstExercise)
+  const cameraRatio = orientation === 'landscape' ? 16 / 9 : 3 / 4
+  const [instructorRatio, setInstructorRatio] = useState(16 / 9)
+  const instructorOrientation = instructorRatio >= 1 ? 'landscape' : 'portrait'
+  const updateInstructorRatio = (video: HTMLVideoElement) => {
+    if (!video.videoWidth || !video.videoHeight) return
+    const nextRatio = video.videoWidth / video.videoHeight
+    setInstructorRatio(current => Math.abs(current - nextRatio) < 0.01 ? current : nextRatio)
+  }
   const target = segment?.target ?? 0
   const restLeft = isRest ? state?.remaining ?? 0 : 0
   const position = exercisePosition(program, state?.index ?? 0)
@@ -156,12 +176,12 @@ export default function Studio({
 
   const cameraBlock = cameraBlockReason(cameraStatus, visible)
   const cameraAction = cameraStatus === 'off' ? 'Enable camera' : cameraStatus === 'error' ? 'Try again' : null
-  const showCameraOverlay = !phoneActive && cameraStatus !== 'ready' && (isCalibration || cameraActive)
-  const showRetry = cameraAction !== null && (isCalibration || cameraActive)
+  const showCameraOverlay = showLocalCamera && cameraStatus !== 'ready'
+  const showRetry = showCameraOverlay && cameraAction !== null
 
   const stageClass = [
     'studio-stage',
-    (cameraActive && !phoneActive) || isCalibration ? '' : 'is-camera-inactive',
+    showLocalCamera ? '' : 'is-camera-inactive',
   ].join(' ')
 
   const onVoice = (command: VoiceCommand) => {
@@ -190,7 +210,7 @@ export default function Studio({
                 ? program.title
                 : `Exercise ${String(position.current).padStart(2, '0')} / ${String(position.total).padStart(2, '0')}`}
           </p>
-          <h1 id="studio-title" className="studio-title">
+          <h1 ref={titleRef} id="studio-title" className="studio-title" tabIndex={-1}>
             {isCalibration ? 'Calibration' : complete ? 'Workout complete' : isRest ? 'Recovery' : segmentLabel(segment)}
           </h1>
         </div>
@@ -207,8 +227,15 @@ export default function Studio({
         )}
       </header>
 
-      <div className={stageClass}>
-        <figure className="studio-instructor">
+      <div className={stageClass}
+        data-paired-portrait={showLocalCamera && cameraStatus === 'ready' && orientation === 'portrait' && instructorOrientation === 'portrait' ? '' : undefined}
+        style={{
+          '--instructor-ratio': instructorRatio,
+          '--instructor-weight': `${instructorRatio}fr`,
+          '--camera-ratio': cameraRatio,
+          '--camera-weight': `${cameraRatio}fr`,
+        } as CSSProperties}>
+        <figure className="studio-instructor" data-orientation={instructorOrientation}>
           <video
             ref={videoRef}
             className="studio-video"
@@ -217,6 +244,8 @@ export default function Studio({
             playsInline
             muted={isCalibration || mode === 'demo'}
             aria-label="Instructor video"
+            onLoadedMetadata={event => updateInstructorRatio(event.currentTarget)}
+            onResize={event => updateInstructorRatio(event.currentTarget)}
           />
           {!isCalibration && paused && (
             <div className="stage-scrim" aria-hidden="true">
@@ -233,7 +262,7 @@ export default function Studio({
           )}
         </figure>
 
-        <div className={`studio-camera status-${cameraStatus}${cameraActive || isCalibration ? '' : ' is-inactive'}`}>
+        <div data-orientation={orientation} className={`studio-camera status-${cameraStatus}${showLocalCamera ? '' : ' is-inactive'}`}>
           <video
             ref={cameraRef}
             className="studio-camera-video"
@@ -355,46 +384,6 @@ export default function Studio({
         </div>
       ) : state && (
         <>
-          <div className="studio-hud">
-            <div className={`studio-banner tone-${banner?.tone ?? 'muted'}`} role="status" aria-live="polite">
-              <Activity aria-hidden="true" size={22} />
-              <div>
-                <strong>{banner?.title}</strong>
-                <span>{banner?.body}</span>
-              </div>
-            </div>
-            {segment?.sourceExercise && <p className="studio-coaching panel">Do {segment.exercise ? exercises[segment.exercise].toLowerCase() : 'the substitute'} while the instructor shows {exercises[segment.sourceExercise].toLowerCase()}.</p>}
-            {preferences.style === 'technique' && coaching?.cue && !isRest && !replaying
-              && <p className="studio-coaching panel">{coaching.cue}</p>}
-
-            <dl className="studio-stats">
-              <Stat
-                label={isRest ? 'Recovery left' : timed ? 'Hold' : 'Reps'}
-                value={isRest ? formatClock(restLeft) : `${state.count}`}
-                unit={isRest ? '' : timed ? `of ${target}s` : `of ${target}`}
-              />
-              <Stat
-                label="Tempo"
-                value={state.tempo !== null ? (60 / state.tempo).toFixed(1) : '—'}
-                unit={state.tempo !== null ? 's per rep' : preferences.tempo === null ? '' : `target ${preferences.tempo}s per rep`}
-              />
-              <Stat label="Playback" value={`${state.rate.toFixed(2)}×`} unit={cameraActive ? (state.adaptive ? 'adaptive' : 'fixed') : ''} />
-              <Stat label="Elapsed" value={formatClock(state.elapsed)} unit="" />
-            </dl>
-
-            <div className="studio-progress">
-              {!isRest && (
-                <Meter label={timed ? 'Hold' : 'Reps'} value={target > 0 ? state.count / target : 0} />
-              )}
-              <Meter label="Workout" value={program.duration > 0 ? Math.min(1, state.elapsed / program.duration) : 0} />
-            </div>
-
-            <p className="studio-next">
-              <span>Up next</span>
-              {next ? `${segmentLabel(next)} · ${segmentDetail(next)}` : 'Last segment'}
-            </p>
-          </div>
-
           <div className="studio-controls" role="group" aria-label="Workout controls">
             {lost ? (
               <ControlButton primary wide icon={<Play />} onClick={() => run('toggle')} label="Resume" disabled={cameraActive && !(phoneActive ? phoneVisible : visible)} />
@@ -448,6 +437,45 @@ export default function Studio({
               />
             )}
             <ControlButton icon={<Flag />} onClick={() => onEvent({ type: 'finish', now: Date.now() })} label="End workout" />
+          </div>
+          <div className="studio-hud">
+            <div className={`studio-banner tone-${banner?.tone ?? 'muted'}`} role="status" aria-live="polite">
+              <Activity aria-hidden="true" size={22} />
+              <div>
+                <strong>{banner?.title}</strong>
+                <span>{banner?.body}</span>
+              </div>
+            </div>
+            {segment?.sourceExercise && <p className="studio-coaching panel">Do {segment.exercise ? exercises[segment.exercise].toLowerCase() : 'the substitute'} while the instructor shows {exercises[segment.sourceExercise].toLowerCase()}.</p>}
+            {preferences.style === 'technique' && coaching?.cue && !isRest && !replaying
+              && <p className="studio-coaching panel">{coaching.cue}</p>}
+
+            <dl className="studio-stats">
+              <Stat
+                label={isRest ? 'Recovery left' : timed ? 'Hold' : 'Reps'}
+                value={isRest ? formatClock(restLeft) : `${state.count}`}
+                unit={isRest ? '' : timed ? `of ${target}s` : `of ${target}`}
+              />
+              <Stat
+                label="Tempo"
+                value={state.tempo !== null ? (60 / state.tempo).toFixed(1) : '—'}
+                unit={state.tempo !== null ? 's per rep' : preferences.tempo === null ? '' : `target ${preferences.tempo}s per rep`}
+              />
+              <Stat label="Playback" value={`${state.rate.toFixed(2)}×`} unit={cameraActive ? (state.adaptive ? 'adaptive' : 'fixed') : ''} />
+              <Stat label="Elapsed" value={formatClock(state.elapsed)} unit="" />
+            </dl>
+
+            <div className="studio-progress">
+              {!isRest && (
+                <Meter label={timed ? 'Hold' : 'Reps'} value={target > 0 ? state.count / target : 0} />
+              )}
+              <Meter label="Workout" value={program.duration > 0 ? Math.min(1, state.elapsed / program.duration) : 0} />
+            </div>
+
+            <p className="studio-next">
+              <span>Up next</span>
+              {next ? `${segmentLabel(next)} · ${segmentDetail(next)}` : 'Last segment'}
+            </p>
           </div>
           <p className="studio-keys">
             <kbd>Space</kbd> pause · <kbd>←</kbd> previous · <kbd>→</kbd> skip · <kbd>E</kbd> add rest

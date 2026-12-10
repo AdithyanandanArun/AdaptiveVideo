@@ -15,6 +15,27 @@ export interface CameraState {
   retry: () => void
 }
 
+const POSE_INTERVAL_MS = 50
+export const POSE_MAX_AGE_MS = 650
+
+function watchCameraFrames(video: HTMLVideoElement, onFrame: (mediaTime: number) => void): () => void {
+  if (typeof video.requestVideoFrameCallback === 'function' && typeof video.cancelVideoFrameCallback === 'function') {
+    const tick: VideoFrameRequestCallback = (_now, frame) => {
+      handle = video.requestVideoFrameCallback(tick)
+      onFrame(frame.mediaTime)
+    }
+    let handle = video.requestVideoFrameCallback(tick)
+    return () => video.cancelVideoFrameCallback(handle)
+  }
+
+  const tick = () => {
+    handle = requestAnimationFrame(tick)
+    onFrame(video.currentTime)
+  }
+  let handle = requestAnimationFrame(tick)
+  return () => cancelAnimationFrame(handle)
+}
+
 async function requestCameraStream(): Promise<MediaStream> {
   try {
     return await navigator.mediaDevices.getUserMedia({
@@ -86,18 +107,15 @@ export function useCamera(enabled: boolean, onPose: (frame: PoseFrame) => void):
     let cancelled = false
     let stream: MediaStream | null = null
     let detector: PoseDetector | null = null
-    let rafId = 0
-    let inFlight = false
-    let lastDetectAt = 0
+    let stopSampling: (() => void) | undefined
+    const video = videoRef.current
 
     const isStale = () => cancelled || runRef.current !== runId
 
     const dispose = () => {
       cancelled = true
-      if (rafId) {
-        cancelAnimationFrame(rafId)
-        rafId = 0
-      }
+      stopSampling?.()
+      stopSampling = undefined
       if (stream) {
         for (const track of stream.getTracks()) {
           track.onended = null
@@ -105,7 +123,6 @@ export function useCamera(enabled: boolean, onPose: (frame: PoseFrame) => void):
         }
         stream = null
       }
-      const video = videoRef.current
       if (video) {
         video.pause()
         video.srcObject = null
@@ -135,19 +152,18 @@ export function useCamera(enabled: boolean, onPose: (frame: PoseFrame) => void):
         if (!navigator.mediaDevices?.getUserMedia) {
           throw new Error('Camera access is not supported in this browser or requires HTTPS.')
         }
+        if (!video) throw new Error('The camera preview is unavailable. Retry or count manually.')
 
         const streamPromise = requestCameraStream()
         const detectorPromise = createPoseDetector().then(
-          (created) => ({ ok: true as const, detector: created }),
+          (created) => {
+            // Permission can still be pending when the detector finishes loading.
+            if (isStale()) created.close()
+            else detector = created
+            return { ok: true as const }
+          },
           (detErr: unknown) => ({ ok: false as const, error: detErr }),
         )
-
-        // Guarantee detector disposal if startup errors or cancels before detectorPromise resolves.
-        void detectorPromise.then((res) => {
-          if (isStale() && res.ok) {
-            res.detector.close()
-          }
-        })
 
         const acquiredStream = await streamPromise
         if (isStale()) {
@@ -167,21 +183,10 @@ export function useCamera(enabled: boolean, onPose: (frame: PoseFrame) => void):
           }
         }
 
-        const video = videoRef.current
-        if (video) {
-          video.srcObject = acquiredStream
-          video.muted = true
-          video.playsInline = true
-          try {
-            await Promise.resolve(video.play())
-          } catch (playErr) {
-            if (isStale()) return
-            if (playErr instanceof DOMException && playErr.name === 'AbortError') {
-              return
-            }
-            throw playErr
-          }
-        }
+        video.srcObject = acquiredStream
+        video.muted = true
+        video.playsInline = true
+        await video.play()
 
         if (isStale()) return
 
@@ -192,49 +197,42 @@ export function useCamera(enabled: boolean, onPose: (frame: PoseFrame) => void):
         if (!detectorResult.ok) {
           throw detectorResult.error
         }
-        detector = detectorResult.detector
 
         setStatus('ready')
         setError('')
 
-        const tick = () => {
-          if (isStale()) return
-          rafId = requestAnimationFrame(tick)
-
-          const currentVideo = videoRef.current
-          if (currentVideo && stream && currentVideo.srcObject !== stream) {
-            currentVideo.srcObject = stream
-            currentVideo.muted = true
-            currentVideo.playsInline = true
-            void Promise.resolve(currentVideo.play()).catch(() => {})
+        let inFlight = false
+        let lastMediaTime = -1
+        let nextDetectAt = 0
+        let lastFrame: PoseFrame | undefined
+        const redrawOverlay = () => {
+          const canvas = canvasRef.current
+          if (!canvas || isStale() || document.hidden) return
+          const videoAspect = video.videoWidth / video.videoHeight
+          if (lastFrame && performance.now() - lastFrame.time * 1000 <= POSE_MAX_AGE_MS &&
+            Math.abs(videoAspect - lastFrame.aspectRatio) < 0.01) {
+            drawSkeleton(canvas, lastFrame)
+          } else {
+            clearSkeleton(canvas)
           }
-          if (
-            inFlight ||
-            !detector ||
-            !currentVideo ||
-            currentVideo.readyState < 2 ||
-            currentVideo.videoWidth <= 0 ||
-            currentVideo.videoHeight <= 0 ||
-            currentVideo.paused ||
-            currentVideo.ended
-          ) {
-            return
-          }
-
+        }
+        const sample = (mediaTime: number) => {
+          if (isStale() || document.hidden || inFlight || !detector || mediaTime === lastMediaTime ||
+            video.readyState < HTMLMediaElement.HAVE_CURRENT_DATA || video.paused || video.ended) return
           const now = performance.now()
-          if (now - lastDetectAt < 50) return
-          lastDetectAt = now
+          if (now < nextDetectAt) return
+          // Carry the sampling deadline forward so a 24 or 30 FPS feed doesn't lose every other frame.
+          nextDetectAt = Math.max(nextDetectAt + POSE_INTERVAL_MS, now + POSE_INTERVAL_MS / 2)
+          lastMediaTime = mediaTime
           inFlight = true
 
-          const activeDetector = detector
-          void activeDetector
-            .detect(currentVideo, now / 1000)
+          void detector
+            .detect(video, now / 1000)
             .then((frame) => {
-              if (isStale()) return
+              if (isStale() || document.hidden || performance.now() - now > POSE_MAX_AGE_MS) return
+              lastFrame = frame
               onPoseRef.current(frame)
-              if (canvasRef.current) {
-                drawSkeleton(canvasRef.current, frame)
-              }
+              redrawOverlay()
             })
             .catch(() => {
               // Ignore transient frame errors; cleanup is guarded by isStale().
@@ -244,7 +242,24 @@ export function useCamera(enabled: boolean, onPose: (frame: PoseFrame) => void):
             })
         }
 
-        rafId = requestAnimationFrame(tick)
+        let stopFrames: (() => void) | undefined
+        const syncVisibility = () => {
+          stopFrames?.()
+          stopFrames = document.hidden ? undefined : watchCameraFrames(video, sample)
+        }
+        // Reproject the last pose when the pane changes shape, even between video frames.
+        const overlay = canvasRef.current
+        const resizeObserver = overlay && typeof ResizeObserver !== 'undefined' ? new ResizeObserver(redrawOverlay) : undefined
+        if (overlay) resizeObserver?.observe(overlay)
+        video.addEventListener('resize', redrawOverlay)
+        document.addEventListener('visibilitychange', syncVisibility)
+        stopSampling = () => {
+          resizeObserver?.disconnect()
+          video.removeEventListener('resize', redrawOverlay)
+          document.removeEventListener('visibilitychange', syncVisibility)
+          stopFrames?.()
+        }
+        syncVisibility()
       } catch (err) {
         if (isStale()) return
         dispose()

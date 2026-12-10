@@ -49,10 +49,13 @@ export function hasHardwareWebGL(): boolean {
           : null
     const gl = canvas?.getContext('webgl2') as WebGL2RenderingContext | null | undefined
     if (!gl) return false
-    const info = gl.getExtension('WEBGL_debug_renderer_info')
-    const renderer = String(gl.getParameter(info ? info.UNMASKED_RENDERER_WEBGL : gl.RENDERER) ?? '')
-    gl.getExtension('WEBGL_lose_context')?.loseContext()
-    return !SOFTWARE_RENDERER.test(renderer)
+    try {
+      const info = gl.getExtension('WEBGL_debug_renderer_info')
+      const renderer = String(gl.getParameter(info ? info.UNMASKED_RENDERER_WEBGL : gl.RENDERER) ?? '')
+      return !SOFTWARE_RENDERER.test(renderer)
+    } finally {
+      gl.getExtension('WEBGL_lose_context')?.loseContext()
+    }
   } catch {
     return false
   }
