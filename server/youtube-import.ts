@@ -12,10 +12,17 @@ import { buildYouTubeWatchUrl, parseYouTubeUrl } from '../src/youtube/links'
 const run = promisify(execFile)
 const MAX_FILE_BYTES = 250 * 1024 * 1024
 const MP4_VIDEO = '[ext=mp4][vcodec^=avc1][height<=720]'
+const FFMPEG_SETUP_ERROR = 'Install FFmpeg and add it to PATH to combine this video’s separate audio and video streams. Restart AdaptiveVideo and try again.'
 
 function fail(response: ServerResponse, status: number, error: string) {
   response.writeHead(status, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' })
   response.end(JSON.stringify({ error }))
+}
+
+function reportsMissingFfmpeg({ stderr, stdout }: { stderr?: string; stdout?: string }) {
+  return [stderr, stdout].some(text => text &&
+    (/^(?:ERROR|WARNING): You have requested merging of multiple formats but ffmpeg is not installed\b/im.test(text) ||
+      /^ERROR: (?:Postprocessing: )?(?:ffprobe and )?ffmpeg(?: and ffprobe)? (?:not found|is not installed)\b/im.test(text)))
 }
 
 function fromLocalApp(request: IncomingMessage) {
@@ -71,7 +78,7 @@ export function youtubeImportPlugin(): Plugin {
       if (!link) return fail(response, 400, 'Enter a valid YouTube video link.')
       directory = await mkdtemp(join(tmpdir(), 'adaptivevideo-youtube-'))
       const file = join(directory, 'workout.mp4')
-      await run(process.env.ADAPTIVEVIDEO_YTDLP_PATH || 'yt-dlp', [
+      const output = await run(process.env.ADAPTIVEVIDEO_YTDLP_PATH || 'yt-dlp', [
         '--ignore-config', '--no-plugin-dirs', '--no-playlist', '--no-cache-dir', '--no-progress',
         '--no-js-runtimes', '--js-runtimes', `node:${process.execPath}`,
         '--no-wait-for-video', '--match-filters', '!is_live', '--fixup', 'never',
@@ -80,7 +87,12 @@ export function youtubeImportPlugin(): Plugin {
         '--merge-output-format', 'mp4', '--output', file,
         '--', buildYouTubeWatchUrl({ ...link, startSeconds: 0 }),
       ], { signal: controller.signal, timeout: 180_000, maxBuffer: 128 * 1024 })
-      const details = await stat(file)
+      const details = await stat(file).catch((failure: NodeJS.ErrnoException) => {
+        // yt-dlp can leave separate streams on disk and exit without writing the merged MP4.
+        if (failure.code === 'ENOENT' && reportsMissingFfmpeg(output)) return null
+        throw failure
+      })
+      if (!details) return fail(response, 503, FFMPEG_SETUP_ERROR)
       if (details.size <= 0 || details.size > MAX_FILE_BYTES) {
         return fail(response, 422, 'Choose a video with a downloadable MP4 under 250 MB.')
       }
@@ -91,11 +103,13 @@ export function youtubeImportPlugin(): Plugin {
       await pipeline(createReadStream(file), response, { signal: controller.signal })
     } catch (error) {
       if (controller.signal.aborted || response.headersSent || response.destroyed) return
-      const failure = error as NodeJS.ErrnoException & { killed?: boolean }
+      const failure = error as NodeJS.ErrnoException & { killed?: boolean; stdout?: string; stderr?: string }
       if (failure.code === 'ENOENT' && failure.syscall?.startsWith('spawn')) {
-        fail(response, 503, 'Install yt-dlp on this computer, then try again.')
+        fail(response, 503, 'Install yt-dlp on this computer and add it to PATH, or set ADAPTIVEVIDEO_YTDLP_PATH to its executable. Restart AdaptiveVideo after changing PATH, then try again.')
       } else if (failure.killed) {
         fail(response, 504, 'The YouTube download timed out. Try a shorter clip.')
+      } else if (reportsMissingFfmpeg(failure)) {
+        fail(response, 503, FFMPEG_SETUP_ERROR)
       } else {
         fail(response, 502, 'YouTube did not provide a downloadable MP4. Try another authorized video or import an MP4.')
       }

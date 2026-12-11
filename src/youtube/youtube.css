@@ -16,6 +16,8 @@
 .youtube-link-form { display:grid; gap:var(--space-2); margin-bottom:var(--space-4); }
 .youtube-link-form label,.youtube-field { display:block; color:var(--muted); font-size:.8rem; font-weight:700; }
 .youtube-link-actions { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,9rem),1fr)); gap:var(--space-2); }
+.youtube-download-requirement { color:var(--muted); font-size:.78rem; line-height:1.5; }
+.youtube-download-requirement a { color:var(--link); text-decoration-thickness:1px; text-underline-offset:2px; }
 .youtube-link-form input,.youtube-tracker select,.youtube-target-input { min-width:0; min-height:46px; padding:9px 12px; border:1px solid var(--line); border-radius:var(--radius-control); color:var(--text); background:var(--panel); }
 .youtube-link-form input::placeholder { color:var(--muted); }
 .youtube-error { color:var(--negative); font-size:.86rem; padding:10px 12px; border-left:4px solid var(--negative); background:var(--panel-raised); line-height:1.45; }

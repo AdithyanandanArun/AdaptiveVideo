@@ -10,6 +10,8 @@ AdaptiveVideo is a local-first workout studio. Import a workout video, review it
 - [Node.js 22.12 or newer](https://nodejs.org/en/download), using a supported LTS release. Node 24.x is recommended.
 - npm, which is included with Node.js
 
+YouTube downloads are an optional feature and need extra local tools; they are not needed for the app, embedded YouTube playback, manual tracking, or local MP4 import. See [YouTube download requirements](#youtube-workouts-optional) if you want **Download and analyze**.
+
 Check the installed versions with `git --version`, `node --version`, and `npm --version`.
 
 ### Install and launch
@@ -68,9 +70,12 @@ For static hosting such as Vercel, select **Vite**, use Node 24.x, set the build
 
 ### YouTube workouts (optional)
 
-On the dashboard or in **Library**, choose **Open YouTube workout** and paste a link. **Load video** opens the embedded YouTube player with a manual rep or hold tracker. **Download and analyze** imports the full clip for timeline editing and adaptive playback.
+On the dashboard or in **Library**, choose **Open YouTube workout** and paste a link. **Load video** opens the embedded YouTube player with a manual rep or hold tracker and needs no extra tools. **Download and analyze** imports the clip for timeline editing and adaptive playback.
 
-Downloads only work when AdaptiveVideo runs on localhost via `npm run dev` or `npm run preview`. They require current [yt-dlp](https://github.com/yt-dlp/yt-dlp/wiki/Installation). Some videos also need [FFmpeg](https://ffmpeg.org/download.html) to merge separate audio and video streams. Embedded playback needs neither tool.
+- **yt-dlp** is required to download the video.
+- **FFmpeg** is required when YouTube provides separate audio and video streams that must be merged. For reliable downloads, install an FFmpeg build that includes both `ffmpeg` and `ffprobe`.
+
+Downloads only work when AdaptiveVideo runs on localhost via `npm run dev` or `npm run preview`. Hosted deployments cannot use this local download endpoint. Install a current yt-dlp release and FFmpeg (which includes ffprobe) using the official [yt-dlp installation guide](https://github.com/yt-dlp/yt-dlp/wiki/Installation) and [FFmpeg download page](https://ffmpeg.org/download.html).
 
 Windows (using [winget](https://learn.microsoft.com/windows/package-manager/winget/)):
 
@@ -85,7 +90,7 @@ macOS (using [Homebrew](https://brew.sh/)):
 brew install yt-dlp ffmpeg
 ```
 
-Debian or Ubuntu (other Linux distributions can use their FFmpeg package and the [yt-dlp install guide](https://github.com/yt-dlp/yt-dlp/wiki/Installation)):
+Debian or Ubuntu (other Linux distributions can use their FFmpeg package and follow the [yt-dlp install guide](https://github.com/yt-dlp/yt-dlp/wiki/Installation)):
 
 ```sh
 sudo apt install ffmpeg pipx
@@ -93,14 +98,30 @@ pipx install 'yt-dlp[default]'
 pipx ensurepath
 ```
 
-Reopen your terminal after installing. Before starting AdaptiveVideo, run:
+For pip or pipx installs, `yt-dlp[default]` includes the `yt-dlp-ejs` package used for YouTube extraction. If your package manager's build omits EJS, use a current official yt-dlp executable that bundles it or the pipx command above. AdaptiveVideo uses the same Node.js executable that runs the server. See the [yt-dlp EJS guide](https://github.com/yt-dlp/yt-dlp/wiki/EJS) for details.
+
+After installing, open a new terminal so its `PATH` is refreshed. Verify both tools before starting AdaptiveVideo:
 
 ```sh
 yt-dlp --version
 ffmpeg -version
+ffprobe -version
 ```
 
-If yt-dlp isn't on `PATH`, set `ADAPTIVEVIDEO_YTDLP_PATH` to the full path of the executable before starting the server. AdaptiveVideo uses the same Node.js runtime that starts the server for yt-dlp's JavaScript support.
+If yt-dlp is not on `PATH`, set `ADAPTIVEVIDEO_YTDLP_PATH` to its executable path before starting the server. For example, in macOS/Linux:
+
+```sh
+ADAPTIVEVIDEO_YTDLP_PATH="$HOME/.local/bin/yt-dlp" npm run dev
+```
+
+In Windows PowerShell:
+
+```powershell
+$env:ADAPTIVEVIDEO_YTDLP_PATH = 'C:\path\to\yt-dlp.exe'
+npm run dev
+```
+
+If you installed tools or changed `PATH` while the server was running, stop it with **Ctrl+C** and start it again from the refreshed terminal.
 
 The app accepts compatible H.264 MP4 files up to 250 MB and removes its temporary server copy after handing the file to the browser. Download only videos you are authorized to download. For your own uploads, export an MP4 from YouTube Studio and import it as a local video instead. See [YouTube's Terms of Service](https://www.youtube.com/t/terms) and [YouTube Studio export instructions](https://support.google.com/youtube/answer/56100).
 
@@ -129,7 +150,8 @@ On the computer, open `https://<computer-LAN-address>:4173` using the port print
 - **The default port is already in use:** open the URL Vite actually prints.
 - **Camera permission is unavailable:** use `localhost` or trusted HTTPS, and allow camera access in your browser's site settings. Plain HTTP on a LAN address won't work.
 - **The pose model or demo clip does not load:** rerun `npm ci --include=dev` from the repo root and restart the server. For preview, rebuild with `npm run build` first.
-- **YouTube download is unavailable:** confirm the app is running on localhost, then check `yt-dlp --version` and `ffmpeg -version` in the terminal. FFmpeg is needed for separate audio/video streams.
+- **YouTube download reports a missing tool:** confirm the app is open at a `localhost` address, and run `yt-dlp --version`, `ffmpeg -version`, and `ffprobe -version` in the same terminal environment used to start it. Install the missing tool and restart the server. If yt-dlp is installed outside `PATH`, set `ADAPTIVEVIDEO_YTDLP_PATH` as described above.
+- **A YouTube download fails although the tools are installed:** update yt-dlp using its [official installation guide](https://github.com/yt-dlp/yt-dlp/wiki/Installation), check its [EJS/runtime guide](https://github.com/yt-dlp/yt-dlp/wiki/EJS), and try again. YouTube changes can temporarily break extraction; if it still fails, use **Load video** for embedded manual tracking or import an authorized local MP4.
 - **Tracking is unreliable:** use a supported movement and camera angle, keep one person fully visible, and avoid occlusion or editing cuts. Use manual counting when needed.
 
 ## Developer checks

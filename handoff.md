@@ -9,7 +9,7 @@ npm test               # unit tests (vitest)
 npm run test:e2e       # Playwright browser suite (builds and previews production)
 ```
 
-YouTube **Download and analyze** needs `yt-dlp` and `ffmpeg` on PATH and the app opened on localhost.
+For YouTube **Download and analyze**, open the app on localhost and install `yt-dlp` on the computer running AdaptiveVideo. Install an FFmpeg build with `ffprobe` and add it to `PATH` to support videos with separate audio and video streams. **Load video** and local MP4 imports work without these tools. See the [YouTube setup guide](README.md#youtube-workouts-optional) for platform commands and the `ADAPTIVEVIDEO_YTDLP_PATH` override.
 Phone pairing needs the laptop opened at a trusted LAN HTTPS address. See `README.md` and `docs/verification.md`.
 
 ## What exists

@@ -45,7 +45,23 @@ describe('local YouTube download endpoint', () => {
     vi.stubEnv('ADAPTIVEVIDEO_YTDLP_PATH', join(root, 'missing-yt-dlp'))
     const response = await download(`https://youtu.be/${videoId}`)
     expect(response.status).toBe(503)
-    expect(await response.json()).toEqual({ error: 'Install yt-dlp on this computer, then try again.' })
+    expect(await response.json()).toMatchObject({ error: expect.stringMatching(/Install yt-dlp.*ADAPTIVEVIDEO_YTDLP_PATH/) })
+  })
+
+  it.skipIf(process.platform === 'win32').each([
+    { code: 1, diagnostic: 'ERROR: Postprocessing: ffprobe and ffmpeg not found. Please install or provide the path using --ffmpeg-location' },
+    { code: 0, diagnostic: "WARNING: You have requested merging of multiple formats but ffmpeg is not installed. The formats won't be merged" },
+  ])('reports missing FFmpeg when yt-dlp exits with code $code', async ({ code, diagnostic }) => {
+    const downloader = join(root, 'mock-yt-dlp-no-ffmpeg')
+    await writeFile(downloader, `#!/usr/bin/env node
+console.error(${JSON.stringify(diagnostic)})
+process.exit(${code})
+`, { mode: 0o755 })
+    vi.stubEnv('ADAPTIVEVIDEO_YTDLP_PATH', downloader)
+
+    const response = await download(`https://youtu.be/${videoId}`)
+    expect(response.status).toBe(503)
+    expect(await response.json()).toMatchObject({ error: expect.stringMatching(/^Install FFmpeg/i) })
   })
 
   it.skipIf(process.platform === 'win32')('passes a canonical watch URL to the local process and streams its result', async () => {
