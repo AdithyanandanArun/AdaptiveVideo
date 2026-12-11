@@ -23,8 +23,8 @@ function serveClip(route: Route) {
   return route.fulfill({ status: 200, contentType: 'video/mp4', body: SQUAT_CLIP })
 }
 
-function refuseDownload(route: Route, error: string) {
-  return route.fulfill({ status: 502, contentType: 'application/json', body: JSON.stringify({ error }) })
+function refuseDownload(route: Route, error: string, status = 502) {
+  return route.fulfill({ status, contentType: 'application/json', body: JSON.stringify({ error }) })
 }
 
 async function openYouTubeWorkout(page: Page) {
@@ -172,14 +172,16 @@ test('pressing Enter downloads and analyzes by default on localhost', async ({ p
   await expect(page.getByRole('button', { name: 'Load video', exact: true })).toBeVisible()
 })
 
-test('a refused download keeps the link and retry completes one analysis', async ({ page }) => {
+test('a missing FFmpeg error keeps the link and retry completes one analysis', async ({ page }) => {
   test.setTimeout(180_000)
-  const refusal = 'YouTube would not release this clip. Try again in a moment.'
+  const refusal = 'Install FFmpeg and add it to PATH to combine this video’s separate audio and video streams.'
   const calls = await mockYouTubeImport(page, (route, attempt) => (
-    attempt === 1 ? refuseDownload(route, refusal) : serveClip(route)
+    attempt === 1 ? refuseDownload(route, refusal, 503) : serveClip(route)
   ))
 
   await openYouTubeWorkout(page)
+  await expect(downloadButton(page)).toHaveAccessibleDescription(/requires yt-dlp.*FFmpeg to merge separate streams/)
+  await expect(page.getByRole('link', { name: 'YouTube download setup' })).toHaveAttribute('href', /#youtube-workouts-optional$/)
   const link = `https://youtu.be/${VIDEO_ID}?t=30`
   await linkField(page).fill(link)
   await downloadButton(page).click()

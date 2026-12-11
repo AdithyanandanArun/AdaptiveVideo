@@ -162,11 +162,15 @@ export function YouTubeWorkout({ initialUrl = '', onDownload, onExit, onComplete
               onChange={event => { setInput(event.currentTarget.value); setLinkError('') }}
               aria-invalid={Boolean(linkError)} aria-describedby={linkError ? 'youtube-link-error' : undefined} />
             <div className="youtube-link-actions">
-              {local && <button className="button button-primary" type="submit" value="download">
+              {local && <button className="button button-primary" type="submit" value="download" aria-describedby="youtube-download-requirement">
                 <Download size={16} aria-hidden="true" /> Download and analyze
               </button>}
               <button className="button button-quiet" type="submit" value="embed"><Play size={16} aria-hidden="true" /> Load video</button>
             </div>
+            {local && <p className="youtube-download-requirement" id="youtube-download-requirement" role="note">
+              <strong>Download and analyze</strong> requires yt-dlp on this computer and FFmpeg to merge separate streams.
+              {' '}<strong>Load video</strong> works without either tool. <a href="https://github.com/AdithyanandanArun/AdaptiveVideo#youtube-workouts-optional" target="_blank" rel="noreferrer">YouTube download setup</a>
+            </p>}
             {linkError && <p className="youtube-error" id="youtube-link-error" role="alert">{linkError}</p>}
           </form>
 
